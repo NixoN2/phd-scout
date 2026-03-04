@@ -4,6 +4,7 @@ import json
 import threading
 import time
 import urllib.request
+import urllib.error
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 
@@ -120,3 +121,63 @@ def test_csrankings_endpoint_returns_list():
         assert "name" in p
         assert "university" in p
         assert "already_imported" in p
+
+
+def test_research_post_returns_job_id():
+    start_test_server()
+    import serve as srv
+    import research
+
+    # Patch run_job so it completes immediately without doing real work
+    original_run_job = getattr(research, 'run_job', None)
+    research.run_job = lambda profs, q: q.put({"type": "done", "total": 0})
+    # Reset job state
+    srv._job_state["running"] = False
+
+    payload = json.dumps({"ids": []}).encode()
+    req = urllib.request.Request(
+        "http://localhost:18081/api/research",
+        data=payload,
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    resp = urllib.request.urlopen(req)
+    data = json.loads(resp.read())
+    assert "job_id" in data
+    assert "total" in data
+
+    if original_run_job:
+        research.run_job = original_run_job
+
+
+def test_research_post_409_when_job_running():
+    start_test_server()
+    import serve as srv
+
+    # Force running state
+    srv._job_state["running"] = True
+    try:
+        payload = json.dumps({"ids": []}).encode()
+        req = urllib.request.Request(
+            "http://localhost:18081/api/research",
+            data=payload,
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            urllib.request.urlopen(req)
+            assert False, "Expected 409"
+        except urllib.error.HTTPError as e:
+            assert e.code == 409
+    finally:
+        srv._job_state["running"] = False
+
+
+def test_research_status_endpoint():
+    start_test_server()
+    resp = urllib.request.urlopen("http://localhost:18081/api/research/status")
+    assert resp.status == 200
+    data = json.loads(resp.read())
+    assert "running" in data
+    assert "done" in data
+    assert "total" in data

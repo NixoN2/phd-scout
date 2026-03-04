@@ -16,6 +16,15 @@ import anthropic
 import db
 import embeddings as emb
 import csrankings_fetcher
+import queue as _queue
+import threading as _threading
+import time as _time
+import research as _research
+
+_job_state: dict = {"running": False, "progress": [], "total": 0, "done": 0}
+_job_queue: _queue.Queue = _queue.Queue()
+_sse_clients: list = []
+_sse_lock = _threading.Lock()
 
 _USE_BEDROCK = bool(os.environ.get("CLAUDE_CODE_USE_BEDROCK"))
 _HAIKU_MODEL = os.environ.get("ANTHROPIC_DEFAULT_HAIKU_MODEL", "claude-haiku-4-5-20251001")
@@ -42,6 +51,21 @@ def rewrite_statement(text: str) -> str:
 STATIC_DIR = Path(__file__).parent / "static"
 
 
+def _broadcast_sse(event: dict):
+    with _sse_lock:
+        dead = []
+        for q in _sse_clients:
+            try:
+                q.put_nowait(event)
+            except _queue.Full:
+                dead.append(q)
+        for q in dead:
+            try:
+                _sse_clients.remove(q)
+            except ValueError:
+                pass
+
+
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         parsed = urlparse(self.path)
@@ -56,6 +80,14 @@ class Handler(BaseHTTPRequestHandler):
             self._handle_apply_list()
         elif path == "/api/csrankings":
             self._handle_csrankings(params)
+        elif path == "/api/research/stream":
+            self._handle_research_stream()
+        elif path == "/api/research/status":
+            self._json({
+                "running": _job_state["running"],
+                "done":    _job_state["done"],
+                "total":   _job_state["total"],
+            })
         else:
             m = re.fullmatch(r"/api/professors/(\d+)", path)
             if m:
@@ -64,7 +96,9 @@ class Handler(BaseHTTPRequestHandler):
                 self._not_found()
 
     def do_POST(self):
-        if self.path == "/api/professors/import":
+        if self.path == "/api/research":
+            self._handle_research_start()
+        elif self.path == "/api/professors/import":
             profs = self._read_body()
             if not isinstance(profs, list):
                 self._error("Expected a JSON array", 400)
@@ -269,6 +303,111 @@ class Handler(BaseHTTPRequestHandler):
             self._not_found()
         else:
             self._json(dict(row))
+
+    def _handle_research_start(self):
+        if _job_state["running"]:
+            self._error("A research job is already running", 409)
+            return
+
+        body = self._read_body()
+        ids = body.get("ids")  # list of professor IDs, or absent for all unresearched
+
+        with db.get_conn() as conn:
+            if ids is not None:
+                if ids:
+                    placeholders = ",".join("?" * len(ids))
+                    professors = [
+                        dict(r) for r in conn.execute(
+                            f"SELECT * FROM professors WHERE id IN ({placeholders})", ids
+                        ).fetchall()
+                    ]
+                else:
+                    professors = []
+            else:
+                professors = [
+                    dict(r) for r in conn.execute(
+                        """SELECT p.* FROM professors p
+                           LEFT JOIN research_profiles rp ON rp.professor_id = p.id
+                           WHERE rp.id IS NULL"""
+                    ).fetchall()
+                ]
+
+        _job_state.update({"running": True, "progress": [], "total": len(professors), "done": 0})
+        job_id = str(int(_time.time()))
+
+        def _worker():
+            _research.run_job(professors, _job_queue)
+
+        _threading.Thread(target=_worker, daemon=True).start()
+
+        def _broadcaster():
+            while True:
+                try:
+                    event = _job_queue.get(timeout=60)
+                except _queue.Empty:
+                    break
+                if event["type"] == "progress":
+                    _job_state["done"] += 1
+                    _job_state["progress"].append(event)
+                _broadcast_sse(event)
+                if event["type"] == "done":
+                    _job_state["running"] = False
+                    break
+
+        _threading.Thread(target=_broadcaster, daemon=True).start()
+
+        self._json({"job_id": job_id, "total": len(professors)})
+
+    def _handle_research_stream(self):
+        """SSE endpoint — keeps connection open and streams research progress events."""
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Cache-Control", "no-cache")
+        self.send_header("Connection", "keep-alive")
+        self.end_headers()
+
+        # Send current state immediately so reconnecting clients catch up
+        state_event = {
+            "type":    "state",
+            "running": _job_state["running"],
+            "done":    _job_state["done"],
+            "total":   _job_state["total"],
+        }
+        try:
+            self.wfile.write(f"data: {json.dumps(state_event)}\n\n".encode())
+            self.wfile.flush()
+        except Exception:
+            return
+
+        client_q: _queue.Queue = _queue.Queue()
+        with _sse_lock:
+            _sse_clients.append(client_q)
+
+        try:
+            while True:
+                try:
+                    event = client_q.get(timeout=15)
+                except _queue.Empty:
+                    # Heartbeat to keep connection alive through proxies
+                    try:
+                        self.wfile.write(b": heartbeat\n\n")
+                        self.wfile.flush()
+                    except Exception:
+                        break
+                    continue
+                try:
+                    self.wfile.write(f"data: {json.dumps(event)}\n\n".encode())
+                    self.wfile.flush()
+                except Exception:
+                    break
+                if event.get("type") == "done":
+                    break
+        finally:
+            with _sse_lock:
+                try:
+                    _sse_clients.remove(client_q)
+                except ValueError:
+                    pass
 
     def _read_body(self):
         length = int(self.headers.get("Content-Length", 0))
