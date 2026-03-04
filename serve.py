@@ -1,11 +1,42 @@
 import argparse
 import json
+import os
 import re
 from http.server import BaseHTTPRequestHandler, HTTPServer
+import socketserver
 from pathlib import Path
+
+class ThreadingHTTPServer(socketserver.ThreadingMixIn, HTTPServer):
+    daemon_threads = True
 from urllib.parse import urlparse, parse_qs
 
+import numpy as np
+import anthropic
+
 import db
+import embeddings as emb
+
+_USE_BEDROCK = bool(os.environ.get("CLAUDE_CODE_USE_BEDROCK"))
+_HAIKU_MODEL = os.environ.get("ANTHROPIC_DEFAULT_HAIKU_MODEL", "claude-haiku-4-5-20251001")
+
+_REWRITE_PROMPT = (
+    "Rewrite the following research interest statement as a short positive description "
+    "of research topics only. Remove any negations, exclusions, or 'not interested in' "
+    "phrases — keep only what the person IS interested in. "
+    "Return only the rewritten statement, no explanation.\n\n"
+    "Statement: {statement}\n\nRewritten:"
+)
+
+
+def rewrite_statement(text: str) -> str:
+    """Use Haiku to rewrite a statement as positive research interests only."""
+    client = anthropic.AnthropicBedrock() if _USE_BEDROCK else anthropic.Anthropic()
+    response = client.messages.create(
+        model=_HAIKU_MODEL,
+        max_tokens=120,
+        messages=[{"role": "user", "content": _REWRITE_PROMPT.format(statement=text)}],
+    )
+    return response.content[0].text.strip()
 
 STATIC_DIR = Path(__file__).parent / "static"
 
@@ -20,6 +51,8 @@ class Handler(BaseHTTPRequestHandler):
             self._serve_file(STATIC_DIR / "index.html", "text/html")
         elif path == "/api/professors":
             self._handle_professors(params)
+        elif path == "/api/apply":
+            self._handle_apply_list()
         else:
             m = re.fullmatch(r"/api/professors/(\d+)", path)
             if m:
@@ -27,26 +60,98 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 self._not_found()
 
+    def do_POST(self):
+        if self.path == "/api/professors/import":
+            profs = self._read_body()
+            if not isinstance(profs, list):
+                self._error("Expected a JSON array", 400)
+                return
+            with db.get_conn() as conn:
+                conn.executemany(
+                    """
+                    INSERT INTO professors
+                        (name, university, areas, pub_count, adj_count,
+                         homepage_url, scholar_url, source)
+                    VALUES
+                        (:name, :university, :areas, :pub_count, :adj_count,
+                         :homepage_url, :scholar_url, :source)
+                    ON CONFLICT(name, university) DO UPDATE SET
+                        areas        = COALESCE(excluded.areas, areas),
+                        pub_count    = COALESCE(excluded.pub_count, pub_count),
+                        adj_count    = COALESCE(excluded.adj_count, adj_count),
+                        homepage_url = COALESCE(excluded.homepage_url, homepage_url),
+                        scholar_url  = COALESCE(excluded.scholar_url, scholar_url),
+                        source       = excluded.source
+                    """,
+                    [{
+                        "name":         p.get("name", ""),
+                        "university":   p.get("university", ""),
+                        "areas":        p.get("areas"),
+                        "pub_count":    p.get("pub_count"),
+                        "adj_count":    p.get("adj_count"),
+                        "homepage_url": p.get("homepage_url"),
+                        "scholar_url":  p.get("scholar_url"),
+                        "source":       p.get("source", "csrankings"),
+                    } for p in profs],
+                )
+            self._json({"imported": len(profs)})
+        elif self.path == "/api/apply":
+            body = self._read_body()
+            prof_id = body.get("professor_id")
+            if prof_id is None:
+                self._not_found()
+                return
+            with db.get_conn() as conn:
+                max_rank = conn.execute("SELECT COALESCE(MAX(rank)+1, 0) FROM application_list").fetchone()[0]
+                conn.execute(
+                    "INSERT OR IGNORE INTO application_list (professor_id, rank) VALUES (?, ?)",
+                    [prof_id, max_rank],
+                )
+            self._json({"ok": True})
+        else:
+            self._not_found()
+
+    def do_DELETE(self):
+        m = re.fullmatch(r"/api/apply/(\d+)", self.path)
+        if m:
+            prof_id = int(m.group(1))
+            with db.get_conn() as conn:
+                conn.execute("DELETE FROM application_list WHERE professor_id = ?", [prof_id])
+            self._json({"ok": True})
+        else:
+            self._not_found()
+
+    def do_PUT(self):
+        if self.path == "/api/apply/order":
+            ids = self._read_body()  # [professor_id, ...]
+            with db.get_conn() as conn:
+                for rank, prof_id in enumerate(ids):
+                    conn.execute(
+                        "UPDATE application_list SET rank = ? WHERE professor_id = ?",
+                        [rank, prof_id],
+                    )
+            self._json({"ok": True})
+        else:
+            self._not_found()
+
     def _handle_professors(self, params):
-        min_fit = params.get("min_fit", [None])[0]
         university = params.get("university", [None])[0]
         areas = params.get("areas", [None])[0]
+        statement = params.get("statement", [None])[0]
 
         sql = """
             SELECT
                 p.id, p.name, p.university, p.areas,
                 p.pub_count, p.adj_count, p.homepage_url,
                 r.summary, r.keywords, r.fit_score,
-                r.h_index, r.cited_by_count, r.phd_openings
+                r.h_index, r.cited_by_count, r.phd_openings,
+                r.embedding
             FROM professors p
             LEFT JOIN research_profiles r ON r.professor_id = p.id
             WHERE 1=1
         """
         args = []
 
-        if min_fit is not None:
-            sql += " AND r.fit_score >= ?"
-            args.append(int(min_fit))
         if university is not None:
             sql += " AND p.university LIKE ?"
             args.append(f"%{university}%")
@@ -54,18 +159,80 @@ class Handler(BaseHTTPRequestHandler):
             sql += " AND p.areas LIKE ?"
             args.append(f"%{areas}%")
 
-        sql += " ORDER BY r.fit_score DESC, p.adj_count DESC"
-
         with db.get_conn() as conn:
             rows = conn.execute(sql, args).fetchall()
 
-        self._json([dict(row) for row in rows])
+        result = [dict(row) for row in rows]
+
+        if statement and statement.strip():
+            try:
+                rewritten = rewrite_statement(statement.strip())
+                query_vec = emb.embed_one(rewritten)
+            except Exception as e:
+                self._error(f"Failed to process statement: {e}")
+                return
+
+            # Separate professors with/without embeddings
+            with_emb = []
+            without_emb = []
+            for prof in result:
+                blob = prof.pop("embedding", None)
+                if blob:
+                    with_emb.append((prof, blob))
+                else:
+                    prof["semantic_score"] = None
+                    without_emb.append(prof)
+
+            # Batch cosine similarity for all professors with embeddings
+            if with_emb:
+                matrix = np.array([
+                    np.frombuffer(blob, dtype=np.float32)
+                    for _, blob in with_emb
+                ])
+                # Normalize rows
+                norms = np.linalg.norm(matrix, axis=1, keepdims=True)
+                norms = np.where(norms > 0, norms, 1.0)
+                matrix = matrix / norms
+                scores = emb.cosine_similarities(query_vec, matrix)
+                for (prof, _), score in zip(with_emb, scores):
+                    prof["semantic_score"] = float(score)
+                result = [p for p, _ in with_emb] + without_emb
+            # Sort: professors with scores first (desc), then unscored by h_index
+            result.sort(key=lambda p: (
+                p["semantic_score"] is None,
+                -(p["semantic_score"] or 0),
+                -(p["h_index"] or 0),
+            ))
+        else:
+            rewritten = None
+            for prof in result:
+                prof.pop("embedding", None)
+            result.sort(key=lambda p: (-(p["h_index"] or 0), -(p["adj_count"] or 0)))
+
+        self._json(result, extra_headers={"X-Rewritten-Statement": rewritten} if rewritten else {})
+
+    def _handle_apply_list(self):
+        sql = """
+            SELECT p.id, p.name, p.university, p.areas,
+                   p.adj_count, p.homepage_url,
+                   r.summary, r.keywords, r.fit_score, r.h_index,
+                   r.cited_by_count, r.phd_openings,
+                   al.rank
+            FROM application_list al
+            JOIN professors p ON p.id = al.professor_id
+            LEFT JOIN research_profiles r ON r.professor_id = p.id
+            ORDER BY al.rank
+        """
+        with db.get_conn() as conn:
+            rows = conn.execute(sql).fetchall()
+        self._json([dict(r) for r in rows])
 
     def _handle_professor_by_id(self, prof_id):
         sql = """
             SELECT p.*, r.summary, r.keywords, r.recent_papers,
                    r.fit_score, r.h_index, r.cited_by_count,
-                   r.sources_used, r.fetched_at, r.phd_openings
+                   r.sources_used, r.fetched_at, r.phd_openings,
+                   r.homepage_notes
             FROM professors p
             LEFT JOIN research_profiles r ON r.professor_id = p.id
             WHERE p.id = ?
@@ -78,11 +245,19 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self._json(dict(row))
 
-    def _json(self, data):
+    def _read_body(self):
+        length = int(self.headers.get("Content-Length", 0))
+        return json.loads(self.rfile.read(length))
+
+    def _json(self, data, extra_headers=None):
         body = json.dumps(data).encode("utf-8")
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
+        if extra_headers:
+            for k, v in extra_headers.items():
+                if v is not None:
+                    self.send_header(k, v)
         self.end_headers()
         self.wfile.write(body)
 
@@ -106,12 +281,22 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _error(self, message: str, code: int = 500):
+        body = json.dumps({"error": message}).encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
     def log_message(self, *args):
         pass  # suppress access log
 
 
 def run(port=8080):
-    server = HTTPServer(("", port), Handler)
+    db.init_db()
+    db.migrate_db()
+    server = ThreadingHTTPServer(("", port), Handler)
     server.serve_forever()
 
 

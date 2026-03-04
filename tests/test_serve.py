@@ -47,9 +47,52 @@ def test_professor_by_id_returns_full_profile():
     assert "name" in full
 
 
-def test_filter_by_min_fit():
+def test_semantic_statement():
     start_test_server()
-    data = json.loads(urllib.request.urlopen("http://localhost:18081/api/professors?min_fit=3").read())
+    data = json.loads(urllib.request.urlopen(
+        "http://localhost:18081/api/professors?statement=fuzzing+program+analysis"
+    ).read())
+    assert isinstance(data, list)
+    # Professors with stored embeddings get a semantic_score
+    scored = [p for p in data if p.get("semantic_score") is not None]
+    for p in scored:
+        assert isinstance(p["semantic_score"], float)
+        assert -1.0 <= p["semantic_score"] <= 1.0
+    # No raw embedding bytes in response
     for p in data:
-        if p.get("fit_score") is not None:
-            assert p["fit_score"] >= 3
+        assert "embedding" not in p
+
+
+def test_import_professors_upserts_to_db():
+    start_test_server()
+    payload = json.dumps([
+        {"name": "Test Prof Import", "university": "Test University",
+         "homepage_url": "https://test.edu", "source": "csrankings"}
+    ]).encode()
+    req = urllib.request.Request(
+        "http://localhost:18081/api/professors/import",
+        data=payload,
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    resp = urllib.request.urlopen(req)
+    data = json.loads(resp.read())
+    assert data["imported"] == 1
+
+
+def test_import_professors_duplicate_is_idempotent():
+    start_test_server()
+    payload = json.dumps([
+        {"name": "Test Prof Import", "university": "Test University",
+         "homepage_url": "https://test.edu", "source": "csrankings"}
+    ]).encode()
+    req = urllib.request.Request(
+        "http://localhost:18081/api/professors/import",
+        data=payload,
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    urllib.request.urlopen(req)
+    resp = urllib.request.urlopen(req)
+    data = json.loads(resp.read())
+    assert data["imported"] == 1
