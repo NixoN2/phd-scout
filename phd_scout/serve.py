@@ -339,7 +339,7 @@ class Handler(BaseHTTPRequestHandler):
                 f"""SELECT pr.id, pr.name, pr.university, pr.homepage_url, pr.dblp_url
                     FROM professors pr
                     LEFT JOIN research_profiles rp ON rp.professor_id = pr.id
-                    WHERE rp.id IS NULL AND pr.name IN ({ph})""",
+                    WHERE (rp.id IS NULL OR rp.summary IS NULL OR rp.summary = '') AND pr.name IN ({ph})""",
                 names,
             ).fetchall()
             new_profs = [dict(r) for r in rows]
@@ -382,7 +382,7 @@ class Handler(BaseHTTPRequestHandler):
                     dict(r) for r in conn.execute(
                         """SELECT p.* FROM professors p
                            LEFT JOIN research_profiles rp ON rp.professor_id = p.id
-                           WHERE rp.id IS NULL"""
+                           WHERE (rp.id IS NULL OR rp.summary IS NULL OR rp.summary = '')"""
                     ).fetchall()
                 ]
 

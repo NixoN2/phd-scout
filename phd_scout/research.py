@@ -295,7 +295,7 @@ def load_professors(
                 """
                 SELECT p.* FROM professors p
                 LEFT JOIN research_profiles rp ON rp.professor_id = p.id
-                WHERE rp.id IS NULL
+                WHERE (rp.id IS NULL OR rp.summary IS NULL OR rp.summary = '')
                 """
             ).fetchall()
 
