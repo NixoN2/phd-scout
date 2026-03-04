@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import logging
 import os
 import queue
 import re
@@ -12,6 +13,8 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlparse
+
+_log = logging.getLogger(__name__)
 
 import anthropic
 import numpy as np
@@ -94,8 +97,9 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/csrankings/meta":
             try:
                 self._json(csrankings_fetcher.get_meta())
-            except Exception as e:
-                self._error(str(e), 500)
+            except Exception:
+                _log.exception("csrankings/meta failed")
+                self._error("Failed to load CSRankings metadata", 500)
         elif path == "/api/research/stream":
             self._handle_research_stream()
         elif path == "/api/research/status":
@@ -195,8 +199,9 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 rewritten = rewrite_statement(statement.strip())
                 query_vec = emb.embed_one(rewritten)
-            except Exception as e:
-                self._error(f"Failed to process statement: {e}")
+            except Exception:
+                _log.exception("statement embedding failed")
+                self._error("Failed to process search statement", 500)
                 return
 
             with_emb = []
@@ -263,8 +268,9 @@ class Handler(BaseHTTPRequestHandler):
         }
         try:
             result = csrankings_fetcher.fetch_csrankings(filters)
-        except Exception as e:
-            self._error(f"CSRankings fetch failed: {e}")
+        except Exception:
+            _log.exception("CSRankings fetch failed")
+            self._error("Failed to fetch CSRankings data", 500)
             return
         with db.get_conn() as conn:
             existing = {
@@ -462,8 +468,13 @@ class Handler(BaseHTTPRequestHandler):
 
     # ── Helpers ───────────────────────────────────────────────────────────────
 
+    _MAX_BODY = 1_000_000  # 1 MB
+
     def _read_body(self) -> Any:
         length = int(self.headers.get("Content-Length", 0))
+        if length > self._MAX_BODY:
+            self._error("Payload too large", 413)
+            return {}
         return json.loads(self.rfile.read(length))
 
     def _json(self, data: Any, extra_headers: dict[str, str] | None = None) -> None:

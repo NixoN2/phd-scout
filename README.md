@@ -18,7 +18,7 @@ A local web app for finding and tracking PhD advisor candidates. It pulls facult
 ## Setup
 
 ```bash
-git clone https://github.com/your-username/phd-scout
+git clone https://github.com/NixoN2/phd-scout
 cd phd-scout
 python3 -m venv .venv
 source .venv/bin/activate

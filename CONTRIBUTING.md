@@ -1,11 +1,11 @@
 # Contributing
 
-Contributions are welcome. This is a small personal tool, so the bar is pragmatism over perfection.
+Contributions are welcome. The bar is pragmatism over perfection.
 
 ## Getting started
 
 ```bash
-git clone https://github.com/your-username/phd-scout
+git clone https://github.com/NixoN2/phd-scout
 cd phd-scout
 python -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"
