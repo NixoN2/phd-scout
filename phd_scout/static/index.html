@@ -595,9 +595,8 @@ function showToast(msg, type) {
   el.textContent = msg;
   el.className = 'show' + (type ? ' t-' + type : '');
   clearTimeout(_toastTimer);
-  if (type === 'green') {
-    _toastTimer = setTimeout(() => { el.className = ''; }, 4000);
-  }
+  const timeout = type === 'red' ? 6000 : 4000;
+  _toastTimer = setTimeout(() => { el.className = ''; }, timeout);
 }
 
 // ── Import tab state ───────────────────────────────────────────
@@ -810,6 +809,10 @@ function startResearch(ids) {
       return r.json();
     })
     .then(data => {
+      if (data.total === 0) {
+        showToast('All professors are already researched.', 'green');
+        return;
+      }
       showToast(`Researching ${data.total} professors\u2026`);
       openResearchStream(data.total);
     })
