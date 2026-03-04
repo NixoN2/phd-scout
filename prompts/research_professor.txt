@@ -1,0 +1,50 @@
+You are researching a professor for a PhD application. Your goal is to synthesize all available information and return a structured JSON profile.
+
+## Professor
+Name: {name}
+University: {university}
+Homepage: {homepage_url}
+
+## Pre-fetched Structured Data
+
+### DBLP Publications (up to 20 recent)
+{dblp_data}
+
+### OpenAlex Profile
+{openalex_data}
+
+### arXiv Recent Papers
+{arxiv_data}
+
+## Instructions
+
+1. Read the structured data above.
+2. Use the web_fetch tool to visit the professor's homepage: {homepage_url}
+3. Look for and follow links to pages like "Research", "Projects", "PhD Positions", "Openings", "Join Us" — fetch at most 2 sub-pages.
+4. Ignore papers that are clearly from a different person (wrong field/institution).
+
+## Output
+
+Return ONLY a valid JSON object — no other text before or after:
+
+{{
+  "summary": "2-3 sentence description of what this professor primarily researches",
+  "keywords": ["keyword1", "keyword2", "keyword3"],
+  "recent_papers": [
+    {{"title": "...", "year": 2025, "venue": "PLDI"}}
+  ],
+  "fit_score": 3,
+  "h_index": 54,
+  "cited_by_count": 11171,
+  "phd_openings": "Yes / No / Unknown",
+  "sources_used": ["dblp", "openalex", "arxiv", "homepage"]
+}}
+
+## Fit Score Guide
+5 = Formal methods, programming languages, fuzzing, testing, verification, type systems
+4 = Machine learning, AI, deep learning, NLP
+3 = Security, privacy, cryptography, systems security
+2 = Systems, networks, databases, HPC
+1 = Other / unclear
+
+Score based on the professor's PRIMARY research direction.

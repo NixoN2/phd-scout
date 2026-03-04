@@ -28,6 +28,7 @@ CREATE TABLE IF NOT EXISTS research_profiles (
     h_index        INTEGER,
     cited_by_count INTEGER,
     sources_used   TEXT,
+    phd_openings   TEXT,
     fetched_at     DATETIME DEFAULT CURRENT_TIMESTAMP,
     UNIQUE(professor_id)
 );
