@@ -23,6 +23,7 @@ Homepage: {homepage_url}
 3. Look for and follow links to pages about "Research", "Projects", "PhD Positions", "Openings", "Join Us", "Team", "People", "Group" — fetch at most 3 sub-pages.
 4. Ignore papers that are clearly from a different person (wrong field/institution).
 5. Extract everything useful for a PhD applicant: openings, how to apply, funding, lab size, active projects, deadlines.
+6. For recent_papers: use papers from the OpenAlex works or arXiv papers sections above — they contain abstracts. Do NOT use DBLP for recent_papers (DBLP has no abstracts). Copy the abstract field directly from the OpenAlex/arXiv data.
 
 ## Output
 
@@ -32,9 +33,8 @@ Return ONLY a valid JSON object — no other text before or after:
   "summary": "2-3 sentence description of what this professor primarily researches",
   "keywords": ["keyword1", "keyword2", "keyword3"],
   "recent_papers": [
-    {{"title": "...", "year": 2025, "venue": "PLDI", "abstract": "1-2 sentence summary of what this paper does"}}
+    {{"title": "...", "year": 2025, "venue": "PLDI", "abstract": "abstract text copied from OpenAlex or arXiv data"}}
   ],
-  "note": "Include up to 5 recent_papers with abstracts. Prefer papers with abstracts available in the OpenAlex or arXiv data above.",
   "fit_score": 3,
   "h_index": 54,
   "cited_by_count": 11171,
