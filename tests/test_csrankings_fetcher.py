@@ -12,9 +12,9 @@ AUTHOR_INFO_CSV = "name,area,count,adjustedcount\nAlice Smith,ai,5,3.0\nAlice Sm
 
 def _make_fetcher(faculty=FACULTY_CSV, country=COUNTRY_CSV, author=AUTHOR_INFO_CSV):
     def fake_fetch(url):
-        if "csrankings.csv" in url and "generated" not in url and "country" not in url:
+        if "csrankings.csv" in url and "generated" not in url and "institutions" not in url:
             return faculty
-        if "country-info" in url:
+        if "institutions" in url:
             return country
         if "generated-author-info" in url:
             return author
