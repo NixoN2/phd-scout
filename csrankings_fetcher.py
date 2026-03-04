@@ -3,7 +3,9 @@
 import csv
 import io
 import time
+import urllib.error
 import urllib.request
+import threading as _threading
 from collections import defaultdict
 
 _BASE = "https://raw.githubusercontent.com/emeryberger/CSrankings/gh-pages"
@@ -14,41 +16,48 @@ _URLS = {
 }
 
 _cache: dict = {}
+_cache_lock = _threading.Lock()
 _CACHE_TTL = 3600  # 1 hour
 
 
 def _fetch_url(url: str) -> str:
-    req = urllib.request.Request(url, headers={"User-Agent": "phd-search/1.0"})
-    with urllib.request.urlopen(req, timeout=15) as resp:
-        return resp.read().decode("utf-8", errors="replace")
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "phd-search/1.0"})
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            if resp.status != 200:
+                raise RuntimeError(f"HTTP {resp.status} fetching {url}")
+            return resp.read().decode("utf-8", errors="replace")
+    except (urllib.error.URLError, OSError) as e:
+        raise RuntimeError(f"Failed to fetch CSRankings data from {url}: {e}") from e
 
 
 def _load_data() -> tuple[list[dict], dict[str, str], dict[str, list[dict]]]:
     """Return (faculty_rows, institution->country, name->area_rows). Uses cache."""
     now = time.time()
-    if _cache.get("ts", 0) + _CACHE_TTL > now:
-        return _cache["faculty"], _cache["country"], _cache["author"]
+    with _cache_lock:
+        if _cache.get("ts", 0) + _CACHE_TTL > now:
+            return _cache["faculty"], _cache["country"], _cache["author"]
 
-    faculty_text = _fetch_url(_URLS["faculty"])
-    country_text = _fetch_url(_URLS["country"])
-    author_text  = _fetch_url(_URLS["author"])
+        faculty_text = _fetch_url(_URLS["faculty"])
+        country_text = _fetch_url(_URLS["country"])
+        author_text  = _fetch_url(_URLS["author"])
 
-    faculty_rows = list(csv.DictReader(io.StringIO(faculty_text)))
+        faculty_rows = list(csv.DictReader(io.StringIO(faculty_text)))
 
-    country_map: dict[str, str] = {}
-    for row in csv.DictReader(io.StringIO(country_text)):
-        country_map[row["institution"]] = row.get("countryabbrv", "").lower()
+        country_map: dict[str, str] = {}
+        for row in csv.DictReader(io.StringIO(country_text)):
+            country_map[row["institution"]] = row.get("countryabbrv", "").lower()
 
-    author_map: dict[str, list[dict]] = defaultdict(list)
-    for row in csv.DictReader(io.StringIO(author_text)):
-        author_map[row["name"]].append({
-            "area":  row["area"],
-            "count": int(row.get("count", 0) or 0),
-            "adj":   float(row.get("adjustedcount", 0) or 0),
-        })
+        author_map: dict[str, list[dict]] = defaultdict(list)
+        for row in csv.DictReader(io.StringIO(author_text)):
+            author_map[row["name"]].append({
+                "area":  row["area"],
+                "count": int(row.get("count", 0) or 0),
+                "adj":   float(row.get("adjustedcount", 0) or 0),
+            })
 
-    _cache.update({"ts": now, "faculty": faculty_rows, "country": country_map, "author": author_map})
-    return faculty_rows, country_map, author_map
+        _cache.update({"ts": now, "faculty": faculty_rows, "country": country_map, "author": author_map})
+        return faculty_rows, country_map, author_map
 
 
 def fetch_csrankings(filters: dict) -> list[dict]:
