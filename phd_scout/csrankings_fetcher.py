@@ -146,7 +146,7 @@ _AREA_BY_NAME: dict[str, str] = {v.lower(): k for k, v in AREA_NAMES.items()}
 
 def _fetch_url(url: str) -> str:
     try:
-        req = urllib.request.Request(url, headers={"User-Agent": "phd-search/1.0"})
+        req = urllib.request.Request(url, headers={"User-Agent": "phd-scout/1.0"})
         with urllib.request.urlopen(req, timeout=15) as resp:
             if resp.status != 200:
                 raise RuntimeError(f"HTTP {resp.status} fetching {url}")

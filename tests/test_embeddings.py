@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from phd_search import embeddings as E
+from phd_scout import embeddings as E
 
 
 def test_build_professor_text_full():

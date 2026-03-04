@@ -8,11 +8,11 @@ import numpy as np
 from numpy.typing import NDArray
 
 _MODEL_NAME = "BAAI/bge-small-en-v1.5"
-# Persist the model in ~/.cache/phd-search so it survives reboots.
+# Persist the model in ~/.cache/phd-scout so it survives reboots.
 # Override with FASTEMBED_CACHE_PATH if needed.
 _CACHE_DIR = os.environ.get(
     "FASTEMBED_CACHE_PATH",
-    str(Path.home() / ".cache" / "phd-search" / "fastembed"),
+    str(Path.home() / ".cache" / "phd-scout" / "fastembed"),
 )
 _model = None  # lazy singleton
 

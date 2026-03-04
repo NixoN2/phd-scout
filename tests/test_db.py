@@ -4,7 +4,7 @@ import numpy as np
 
 
 def test_migrate_is_idempotent(tmp_db):
-    from phd_search import db
+    from phd_scout import db
 
     # migrate_db() is already called by the fixture; calling again must not raise
     db.migrate_db()
@@ -18,7 +18,7 @@ def test_migrate_is_idempotent(tmp_db):
 
 
 def test_save_and_retrieve_embedding(tmp_db):
-    from phd_search import db, research
+    from phd_scout import db, research
 
     conn = sqlite3.connect(tmp_db)
     conn.execute("INSERT INTO professors (name, university) VALUES ('Test Prof', 'ETH')")

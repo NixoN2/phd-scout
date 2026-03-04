@@ -14,9 +14,9 @@ from typing import Any
 
 import anthropic
 
-from phd_search import embeddings as emb
-from phd_search.db import get_conn
-from phd_search.fetchers import fetch_arxiv, fetch_dblp, fetch_openalex
+from phd_scout import embeddings as emb
+from phd_scout.db import get_conn
+from phd_scout.fetchers import fetch_arxiv, fetch_dblp, fetch_openalex
 
 _log = logging.getLogger(__name__)
 

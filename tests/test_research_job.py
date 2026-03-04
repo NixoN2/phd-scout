@@ -1,7 +1,7 @@
 import queue
 from unittest.mock import patch
 
-from phd_search import research
+from phd_scout import research
 
 
 def _noop(professor):

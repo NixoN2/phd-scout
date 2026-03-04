@@ -10,7 +10,7 @@ def tmp_db(tmp_path, monkeypatch):
     Monkeypatches db.DB_PATH so all db calls within the test use the temp file.
     The temp directory (and the database) is removed automatically after the test.
     """
-    from phd_search import db
+    from phd_scout import db
 
     db_path = tmp_path / "test.db"
     monkeypatch.setattr(db, "DB_PATH", db_path)

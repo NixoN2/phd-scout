@@ -16,8 +16,8 @@ from urllib.parse import parse_qs, urlparse
 import anthropic
 import numpy as np
 
-from phd_search import csrankings_fetcher, db, research
-from phd_search import embeddings as emb
+from phd_scout import csrankings_fetcher, db, research
+from phd_scout import embeddings as emb
 
 
 class ThreadingHTTPServer(socketserver.ThreadingMixIn, HTTPServer):

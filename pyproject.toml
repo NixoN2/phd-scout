@@ -3,7 +3,7 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "phd-search"
+name = "phd-scout"
 version = "0.1.0"
 description = "Local web app for finding PhD advisor candidates"
 readme = "README.md"
@@ -22,18 +22,18 @@ dependencies = [
 dev = ["pytest>=7"]
 
 [project.scripts]
-phd-search = "phd_search.__main__:main"
+phd-scout = "phd_scout.__main__:main"
 
 [project.urls]
-Repository = "https://github.com/your-username/phd-search"
-Issues = "https://github.com/your-username/phd-search/issues"
+Repository = "https://github.com/your-username/phd-scout"
+Issues = "https://github.com/your-username/phd-scout/issues"
 
 [tool.setuptools.packages.find]
 where = ["."]
-include = ["phd_search*"]
+include = ["phd_scout*"]
 
 [tool.setuptools.package-data]
-phd_search = ["static/*", "prompts/*"]
+phd_scout = ["static/*", "prompts/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

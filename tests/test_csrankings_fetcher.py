@@ -2,7 +2,7 @@ from unittest.mock import patch
 
 import pytest
 
-from phd_search import csrankings_fetcher as cf
+from phd_scout import csrankings_fetcher as cf
 
 FACULTY_CSV = (
     "name,affiliation,homepage,scholarid\n"

@@ -2,7 +2,7 @@ import asyncio
 
 import pytest
 
-from phd_search.fetchers import fetch_arxiv, fetch_dblp, fetch_openalex
+from phd_scout.fetchers import fetch_arxiv, fetch_dblp, fetch_openalex
 
 pytestmark = pytest.mark.integration
 

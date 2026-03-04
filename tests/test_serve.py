@@ -7,7 +7,7 @@ import urllib.request
 
 import pytest
 
-from phd_search import serve as srv
+from phd_scout import serve as srv
 
 _server_started = False
 
@@ -125,7 +125,7 @@ def test_csrankings_endpoint_returns_list():
 
 def test_research_post_returns_job_id():
     start_test_server()
-    from phd_search import research
+    from phd_scout import research
     original_run_job = research.run_job
     research.run_job = lambda profs, q: q.put({"type": "done", "total": 0})
     srv._job_state["running"] = False
