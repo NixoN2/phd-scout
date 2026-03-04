@@ -7,7 +7,7 @@ import csrankings_fetcher as cf
 
 FACULTY_CSV = "name,affiliation,homepage,scholarid\nAlice Smith,MIT,https://alice.mit.edu,alice\nBob Jones,Stanford,https://bob.stanford.edu,bob\n"
 COUNTRY_CSV = "institution,region,countryabbrv\nMIT,USA,us\nStanford,USA,us\n"
-AUTHOR_INFO_CSV = "name,area,count,adjustedcount\nAlice Smith,ai,5,3.0\nAlice Smith,sec,3,2.1\nBob Jones,sys,20,15.3\n"
+AUTHOR_INFO_CSV = "name,area,count,adjustedcount\nAlice Smith,aaai,5,3.0\nAlice Smith,ccs,3,2.1\nBob Jones,sosp,20,15.3\n"
 
 
 def _make_fetcher(faculty=FACULTY_CSV, country=COUNTRY_CSV, author=AUTHOR_INFO_CSV):
@@ -37,8 +37,8 @@ def test_professor_has_expected_fields():
     alice = next(p for p in result if p["name"] == "Alice Smith")
     assert alice["university"] == "MIT"
     assert alice["homepage_url"] == "https://alice.mit.edu"
-    assert alice["country"] == "us"
-    assert "ai" in alice["areas"]
+    assert alice["country"] == "United States"
+    assert "Artificial Intelligence" in alice["areas"]
     assert alice["pub_count"] == 8   # 5 + 3
     assert abs(alice["adj_count"] - 5.1) < 0.01
 
@@ -48,7 +48,7 @@ def test_filter_by_country():
     with patch.object(cf, "_fetch_url", side_effect=_make_fetcher(country=country_csv)):
         cf._cache.clear()
         result = cf.fetch_csrankings({"country": "us"})
-    assert all(p["country"] == "us" for p in result)
+    assert all(p["country"] == "United States" for p in result)
     assert len(result) == 1
 
 

@@ -15,7 +15,7 @@ from db import get_conn
 from fetchers import fetch_dblp, fetch_openalex, fetch_arxiv
 
 # Support both direct API and AWS Bedrock
-_USE_BEDROCK = bool(os.environ.get("CLAUDE_CODE_USE_BEDROCK"))
+_USE_BEDROCK = bool(os.environ.get("USE_BEDROCK"))
 _HAIKU_MODEL = os.environ.get(
     "ANTHROPIC_DEFAULT_HAIKU_MODEL", "claude-haiku-4-5-20251001"
 )
@@ -33,6 +33,21 @@ def do_web_fetch(url: str) -> str:
             return content[:8000]
     except Exception as e:
         return f"Error fetching {url}: {e}"
+
+
+_MAX_TOOL_TURNS = 4  # allow this many tool-use turns, then force JSON on the next
+
+
+def _extract_json(text: str) -> dict | None:
+    """Extract the first valid JSON object from text, ignoring any trailing content."""
+    start = text.find("{")
+    if start == -1:
+        return None
+    try:
+        obj, _ = json.JSONDecoder().raw_decode(text, start)
+        return obj if isinstance(obj, dict) else None
+    except json.JSONDecodeError:
+        return None
 
 
 def run_haiku_agent(prompt: str) -> dict | None:
@@ -60,13 +75,13 @@ def run_haiku_agent(prompt: str) -> dict | None:
     else:
         client = anthropic.Anthropic()
 
-    for _ in range(5):  # max 5 turns
-        response = client.messages.create(
-            model=_HAIKU_MODEL,
-            max_tokens=4096,
-            tools=tools,
-            messages=messages,
-        )
+    for turn in range(_MAX_TOOL_TURNS + 1):
+        # On the final turn omit tools so the model must output text (JSON)
+        kwargs: dict = {"model": _HAIKU_MODEL, "max_tokens": 4096, "messages": messages}
+        if turn < _MAX_TOOL_TURNS:
+            kwargs["tools"] = tools
+
+        response = client.messages.create(**kwargs)
 
         tool_uses = [b for b in response.content if b.type == "tool_use"]
         text_blocks = [b for b in response.content if b.type == "text"]
@@ -74,12 +89,9 @@ def run_haiku_agent(prompt: str) -> dict | None:
         if response.stop_reason == "end_turn" or not tool_uses:
             # Agent is done — extract JSON from the text response
             for block in text_blocks:
-                match = re.search(r"\{[\s\S]*\}", block.text)
-                if match:
-                    try:
-                        return json.loads(match.group())
-                    except json.JSONDecodeError:
-                        pass
+                result = _extract_json(block.text)
+                if result:
+                    return result
             return None
 
         # Execute tool calls and feed results back
@@ -94,9 +106,92 @@ def run_haiku_agent(prompt: str) -> dict | None:
                     "content": result,
                 }
             )
-        messages.append({"role": "user", "content": tool_results})
+
+        # On the last allowed tool turn, append a forcing instruction so the
+        # model knows it must output JSON on its next (tool-free) response.
+        user_content: list = tool_results
+        if turn == _MAX_TOOL_TURNS - 1:
+            user_content = tool_results + [
+                {
+                    "type": "text",
+                    "text": (
+                        "That was your last allowed web fetch. "
+                        "Using everything you gathered plus the pre-fetched DBLP/OpenAlex/arXiv "
+                        "data in the original prompt, output the complete JSON profile now. "
+                        "Do not call any more tools."
+                    ),
+                }
+            ]
+        messages.append({"role": "user", "content": user_content})
 
     return None
+
+
+def fetch_static_profile(professor: dict) -> dict | None:
+    """Fetch OpenAlex + arXiv data and build a basic profile without running the Haiku agent.
+
+    Saves h_index, cited_by_count, and recent papers — enough to show in the directory
+    before the user triggers full research.
+    """
+    import concurrent.futures
+    with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+        sources = pool.submit(asyncio.run, _fetch_openalex_arxiv(professor)).result()
+
+    openalex = sources.get("openalex") or {}
+    arxiv    = sources.get("arxiv")    or {}
+    if not openalex and not arxiv:
+        return None
+
+    profile: dict = {}
+    sources_used: list[str] = []
+
+    if openalex:
+        profile["h_index"]       = openalex.get("h_index")
+        profile["cited_by_count"] = openalex.get("cited_by_count")
+        papers = [
+            {
+                "title":    w.get("title", ""),
+                "year":     w.get("year"),
+                "venue":    w.get("venue", ""),
+                "abstract": w.get("abstract", ""),
+            }
+            for w in openalex.get("works", [])[:10]
+        ]
+        if papers:
+            profile["recent_papers"] = papers
+        sources_used.append("openalex")
+
+    if arxiv:
+        if not profile.get("recent_papers"):
+            papers = [
+                {
+                    "title":    p.get("title", ""),
+                    "year":     p.get("year"),
+                    "venue":    "arXiv",
+                    "abstract": p.get("abstract", ""),
+                }
+                for p in arxiv.get("papers", [])[:10]
+            ]
+            if papers:
+                profile["recent_papers"] = papers
+        sources_used.append("arxiv")
+
+    if not sources_used:
+        return None
+    profile["sources_used"] = sources_used
+    return profile
+
+
+async def _fetch_openalex_arxiv(professor: dict) -> dict:
+    """Fetch only OpenAlex + arXiv (no DBLP) in parallel."""
+    name      = professor["name"]
+    university = professor.get("university", "")
+    lastname  = name.split()[-1]
+    openalex_data, arxiv_data = await asyncio.gather(
+        fetch_openalex(name, university),
+        fetch_arxiv(lastname),
+    )
+    return {"openalex": openalex_data, "arxiv": arxiv_data}
 
 
 async def fetch_all_sources(professor: dict) -> dict:
@@ -127,13 +222,12 @@ def save_profile(professor_id: int, profile: dict) -> None:
             """
             INSERT INTO research_profiles
                 (professor_id, summary, keywords, recent_papers,
-                 fit_score, h_index, cited_by_count, sources_used, phd_openings, homepage_notes)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 h_index, cited_by_count, sources_used, phd_openings, homepage_notes)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(professor_id) DO UPDATE SET
                 summary        = excluded.summary,
                 keywords       = excluded.keywords,
                 recent_papers  = excluded.recent_papers,
-                fit_score      = excluded.fit_score,
                 h_index        = excluded.h_index,
                 cited_by_count = excluded.cited_by_count,
                 sources_used   = excluded.sources_used,
@@ -146,7 +240,6 @@ def save_profile(professor_id: int, profile: dict) -> None:
                 profile.get("summary"),
                 json.dumps(profile.get("keywords", [])),
                 json.dumps(profile.get("recent_papers", [])),
-                profile.get("fit_score"),
                 profile.get("h_index"),
                 profile.get("cited_by_count"),
                 json.dumps(profile.get("sources_used", [])),
@@ -235,7 +328,9 @@ def research_professor(professor: dict) -> None:
     """Fetch sources, build prompt, run Haiku agent, and save the profile."""
     name = professor["name"]
     print(f"  Fetching sources for {name}...")
-    sources = asyncio.run(fetch_all_sources(professor))
+    import concurrent.futures
+    with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+        sources = pool.submit(asyncio.run, fetch_all_sources(professor)).result()
 
     dblp_str = json.dumps(sources["dblp"], indent=2) if sources["dblp"] else "No data available."
     openalex_str = (
@@ -258,8 +353,7 @@ def research_professor(professor: dict) -> None:
     profile = run_haiku_agent(prompt)
 
     if profile is None:
-        print(f"  ! Failed to get profile for {name}")
-        return
+        raise RuntimeError(f"Haiku agent returned no profile for {name}")
 
     # Fill abstracts from pre-fetched data — don't trust the agent to copy them
     profile["recent_papers"] = _enrich_abstracts(
@@ -272,8 +366,7 @@ def research_professor(professor: dict) -> None:
     save_embedding(professor["id"], profile)
 
     keywords = profile.get("keywords", [])
-    fit_score = profile.get("fit_score", "?")
-    print(f"  + {name} -- fit_score={fit_score}, keywords={keywords}")
+    print(f"  + {name} -- keywords={keywords}")
 
 
 def run_job(professors: list[dict], progress_queue) -> None:

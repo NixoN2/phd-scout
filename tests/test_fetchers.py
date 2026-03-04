@@ -1,6 +1,9 @@
 import asyncio, sys, os
+import pytest
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 from fetchers import fetch_dblp, fetch_openalex, fetch_arxiv
+
+pytestmark = pytest.mark.integration
 
 PROF = {
     "name": "Martin T. Vechev",

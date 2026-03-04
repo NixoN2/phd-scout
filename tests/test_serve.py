@@ -5,6 +5,7 @@ import threading
 import time
 import urllib.request
 import urllib.error
+import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 
@@ -48,6 +49,7 @@ def test_professor_by_id_returns_full_profile():
     assert "name" in full
 
 
+@pytest.mark.skipif(not os.environ.get("ANTHROPIC_API_KEY"), reason="requires ANTHROPIC_API_KEY")
 def test_semantic_statement():
     start_test_server()
     data = json.loads(urllib.request.urlopen(

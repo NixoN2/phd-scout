@@ -18,18 +18,26 @@ CREATE TABLE IF NOT EXISTS professors (
     UNIQUE(name, university)
 );
 
+CREATE TABLE IF NOT EXISTS application_list (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    professor_id INTEGER NOT NULL REFERENCES professors(id),
+    rank         INTEGER NOT NULL DEFAULT 0,
+    added_at     DATETIME DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE(professor_id)
+);
+
 CREATE TABLE IF NOT EXISTS research_profiles (
     id             INTEGER PRIMARY KEY AUTOINCREMENT,
     professor_id   INTEGER REFERENCES professors(id),
     summary        TEXT,
     keywords       TEXT,
     recent_papers  TEXT,
-    fit_score      INTEGER,
     h_index        INTEGER,
     cited_by_count INTEGER,
     sources_used   TEXT,
     phd_openings   TEXT,
     homepage_notes TEXT,
+    embedding      BLOB,
     fetched_at     DATETIME DEFAULT CURRENT_TIMESTAMP,
     UNIQUE(professor_id)
 );
@@ -44,6 +52,16 @@ def init_db():
     with get_conn() as conn:
         conn.executescript(SCHEMA)
 
+def migrate_db():
+    """Add columns that were added after initial schema. Safe to run multiple times."""
+    with get_conn() as conn:
+        try:
+            conn.execute("ALTER TABLE research_profiles ADD COLUMN embedding BLOB")
+        except sqlite3.OperationalError as e:
+            if "duplicate column name" not in str(e).lower():
+                raise
+
 if __name__ == "__main__":
     init_db()
+    migrate_db()
     print(f"Database initialised at {DB_PATH}")

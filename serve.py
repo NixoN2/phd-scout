@@ -26,7 +26,7 @@ _job_queue: _queue.Queue = _queue.Queue()
 _sse_clients: list = []
 _sse_lock = _threading.Lock()
 
-_USE_BEDROCK = bool(os.environ.get("CLAUDE_CODE_USE_BEDROCK"))
+_USE_BEDROCK = bool(os.environ.get("USE_BEDROCK"))
 _HAIKU_MODEL = os.environ.get("ANTHROPIC_DEFAULT_HAIKU_MODEL", "claude-haiku-4-5-20251001")
 
 _REWRITE_PROMPT = (
@@ -80,6 +80,11 @@ class Handler(BaseHTTPRequestHandler):
             self._handle_apply_list()
         elif path == "/api/csrankings":
             self._handle_csrankings(params)
+        elif path == "/api/csrankings/meta":
+            try:
+                self._json(csrankings_fetcher.get_meta())
+            except Exception as e:
+                self._error(str(e), 500)
         elif path == "/api/research/stream":
             self._handle_research_stream()
         elif path == "/api/research/status":
@@ -108,16 +113,17 @@ class Handler(BaseHTTPRequestHandler):
                     """
                     INSERT INTO professors
                         (name, university, areas, pub_count, adj_count,
-                         homepage_url, scholar_url, source)
+                         homepage_url, scholar_url, dblp_url, source)
                     VALUES
                         (:name, :university, :areas, :pub_count, :adj_count,
-                         :homepage_url, :scholar_url, :source)
+                         :homepage_url, :scholar_url, :dblp_url, :source)
                     ON CONFLICT(name, university) DO UPDATE SET
                         areas        = COALESCE(excluded.areas, areas),
                         pub_count    = COALESCE(excluded.pub_count, pub_count),
                         adj_count    = COALESCE(excluded.adj_count, adj_count),
                         homepage_url = COALESCE(excluded.homepage_url, homepage_url),
                         scholar_url  = COALESCE(excluded.scholar_url, scholar_url),
+                        dblp_url     = COALESCE(excluded.dblp_url, dblp_url),
                         source       = excluded.source
                     """,
                     [{
@@ -128,10 +134,35 @@ class Handler(BaseHTTPRequestHandler):
                         "adj_count":    p.get("adj_count"),
                         "homepage_url": p.get("homepage_url"),
                         "scholar_url":  p.get("scholar_url"),
+                        "dblp_url":     p.get("dblp_url"),
                         "source":       p.get("source", "csrankings"),
                     } for p in profs],
                 )
-            self._json({"imported": len(profs)})
+                # Fetch IDs of newly imported professors without a research profile yet
+                names = [p.get("name", "") for p in profs]
+                ph = ",".join("?" * len(names))
+                rows = conn.execute(
+                    f"""SELECT pr.id, pr.name, pr.university, pr.homepage_url, pr.dblp_url
+                        FROM professors pr
+                        LEFT JOIN research_profiles rp ON rp.professor_id = pr.id
+                        WHERE rp.id IS NULL AND pr.name IN ({ph})""",
+                    names,
+                ).fetchall()
+                new_profs = [dict(r) for r in rows]
+
+            # Background: fetch OpenAlex + arXiv for newly imported professors
+            if new_profs:
+                def _fetch_static():
+                    for prof in new_profs:
+                        try:
+                            profile = _research.fetch_static_profile(prof)
+                            if profile:
+                                _research.save_profile(prof["id"], profile)
+                        except Exception as e:
+                            print(f"  ! static profile fetch failed for {prof['name']}: {e}")
+                _threading.Thread(target=_fetch_static, daemon=True).start()
+
+            self._json({"imported": len(profs), "fetching_static": len(new_profs)})
         elif self.path == "/api/apply":
             body = self._read_body()
             prof_id = body.get("professor_id")
@@ -180,7 +211,7 @@ class Handler(BaseHTTPRequestHandler):
             SELECT
                 p.id, p.name, p.university, p.areas,
                 p.pub_count, p.adj_count, p.homepage_url,
-                r.summary, r.keywords, r.fit_score,
+                r.summary, r.keywords,
                 r.h_index, r.cited_by_count, r.phd_openings,
                 r.embedding
             FROM professors p
@@ -252,7 +283,7 @@ class Handler(BaseHTTPRequestHandler):
         sql = """
             SELECT p.id, p.name, p.university, p.areas,
                    p.adj_count, p.homepage_url,
-                   r.summary, r.keywords, r.fit_score, r.h_index,
+                   r.summary, r.keywords, r.h_index,
                    r.cited_by_count, r.phd_openings,
                    al.rank
             FROM application_list al
@@ -289,7 +320,7 @@ class Handler(BaseHTTPRequestHandler):
     def _handle_professor_by_id(self, prof_id):
         sql = """
             SELECT p.*, r.summary, r.keywords, r.recent_papers,
-                   r.fit_score, r.h_index, r.cited_by_count,
+                   r.h_index, r.cited_by_count,
                    r.sources_used, r.fetched_at, r.phd_openings,
                    r.homepage_notes
             FROM professors p

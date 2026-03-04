@@ -23,7 +23,7 @@ Homepage: {homepage_url}
 3. Look for and follow links to pages about "Research", "Projects", "PhD Positions", "Openings", "Join Us", "Team", "People", "Group" — fetch at most 3 sub-pages.
 4. Ignore papers that are clearly from a different person (wrong field/institution).
 5. Extract everything useful for a PhD applicant: openings, how to apply, funding, lab size, active projects, deadlines.
-6. For recent_papers: use papers from the OpenAlex works or arXiv papers sections above — they contain abstracts. Do NOT use DBLP for recent_papers (DBLP has no abstracts). Copy the abstract field directly from the OpenAlex/arXiv data.
+6. For recent_papers: prefer papers from the OpenAlex works or arXiv sections — these are the most recent. DBLP is for context only.
 
 ## Output
 
@@ -33,9 +33,8 @@ Return ONLY a valid JSON object — no other text before or after:
   "summary": "2-3 sentence description of what this professor primarily researches",
   "keywords": ["keyword1", "keyword2", "keyword3"],
   "recent_papers": [
-    {{"title": "...", "year": 2025, "venue": "PLDI", "abstract": "abstract text copied from OpenAlex or arXiv data"}}
+    {{"title": "...", "year": 2025, "venue": "PLDI"}}
   ],
-  "fit_score": 3,
   "h_index": 54,
   "cited_by_count": 11171,
   "phd_openings": "Yes / No / Unknown",
@@ -51,11 +50,3 @@ Return ONLY a valid JSON object — no other text before or after:
   "sources_used": ["dblp", "openalex", "arxiv", "homepage"]
 }}
 
-## Fit Score Guide
-5 = Formal methods, programming languages, fuzzing, testing, verification, type systems
-4 = Machine learning, AI, deep learning, NLP
-3 = Security, privacy, cryptography, systems security
-2 = Systems, networks, databases, HPC
-1 = Other / unclear
-
-Score based on the professor's PRIMARY research direction.
