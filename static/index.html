@@ -29,8 +29,9 @@
   .keywords { display: flex; flex-wrap: wrap; gap: 0.4rem; margin: 0.5rem 0; }
   .kw { background: #e8eeff; color: #2563eb; padding: 2px 8px; border-radius: 10px; font-size: 0.8rem; }
   .papers { list-style: none; margin: 0.5rem 0; }
-  .papers li { font-size: 0.82rem; color: #444; margin-bottom: 0.3rem; }
+  .papers li { font-size: 0.82rem; color: #444; margin-bottom: 0.6rem; }
   .papers li::before { content: "▸ "; color: #2563eb; }
+  .paper-abstract { font-size: 0.78rem; color: #666; line-height: 1.4; margin: 0.2rem 0 0 1rem; font-style: italic; }
   .no-profile { color: #9ca3af; font-style: italic; font-size: 0.82rem; }
   .meta { margin-top: 0.5rem; font-size: 0.82rem; color: #555; }
   #main { padding: 1rem 2rem; }
@@ -188,7 +189,7 @@ function buildDetailFull(p) {
     <p>${p.summary}</p>
     <div class="keywords">${keywords.map(k => `<span class="kw">${k.trim()}</span>`).join('')}</div>
     ${papers.length ? `<ul class="papers">${papers.slice(0,5).map(pp =>
-      `<li>${pp.title} (${pp.year}${pp.venue ? ', ' + pp.venue : ''})</li>`
+      `<li>${pp.title} (${pp.year}${pp.venue ? ', ' + pp.venue : ''})${pp.abstract ? `<div class="paper-abstract">${pp.abstract}</div>` : ''}</li>`
     ).join('')}</ul>` : ''}
     <div class="meta">
       ${p.phd_openings ? `PhD openings: <strong>${p.phd_openings}</strong> &nbsp;·&nbsp;` : ''}

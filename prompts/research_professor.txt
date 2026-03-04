@@ -31,7 +31,7 @@ Return ONLY a valid JSON object — no other text before or after:
   "summary": "2-3 sentence description of what this professor primarily researches",
   "keywords": ["keyword1", "keyword2", "keyword3"],
   "recent_papers": [
-    {{"title": "...", "year": 2025, "venue": "PLDI"}}
+    {{"title": "...", "year": 2025, "venue": "PLDI", "abstract": "1-2 sentence summary of what this paper does"}}
   ],
   "fit_score": 3,
   "h_index": 54,
