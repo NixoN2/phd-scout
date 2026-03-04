@@ -337,6 +337,51 @@ tr.data-row.expanded { background: var(--surface-2); box-shadow: inset 3px 0 0 v
 }
 .name-sub-dot { color: var(--text-dim); }
 
+/* ── Toast ──────────────────────────────────────────────────── */
+#toast {
+  position: fixed; bottom: 1.5rem; right: 1.5rem; z-index: 500;
+  background: var(--surface-3); border: 1px solid var(--border);
+  border-radius: var(--r); padding: .65rem 1rem;
+  font-family: var(--mono); font-size: .75rem; color: var(--text);
+  box-shadow: 0 4px 16px rgba(0,0,0,.4);
+  transform: translateY(120%); opacity: 0;
+  transition: transform .25s cubic-bezier(.4,0,.2,1), opacity .25s;
+  max-width: 320px;
+}
+#toast.show { transform: translateY(0); opacity: 1; }
+#toast.t-green { border-color: var(--green); color: var(--green); }
+#toast.t-red   { border-color: var(--red);   color: var(--red); }
+
+/* ── Research toolbar ────────────────────────────────────────── */
+#research-toolbar {
+  display: none;
+  padding: .45rem 2rem;
+  background: var(--surface-2); border-bottom: 1px solid var(--border);
+  gap: .65rem; align-items: center;
+  font-family: var(--mono); font-size: .72rem; color: var(--text-muted);
+}
+#research-toolbar.show { display: flex; }
+.res-btn {
+  padding: .3rem .75rem;
+  background: var(--accent-dim); border: 1px solid var(--accent-ring);
+  color: var(--accent); border-radius: var(--r);
+  font-family: var(--mono); font-size: .72rem;
+  cursor: pointer; transition: background .12s;
+}
+.res-btn:hover { background: rgba(201,164,71,.22); }
+.res-btn.all {
+  background: none; border-color: var(--border); color: var(--text-muted);
+}
+.res-btn.all:hover { border-color: var(--accent); color: var(--accent); }
+
+/* Research pip animation */
+@keyframes pip-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50%       { opacity: .4; transform: scale(.7); }
+}
+.pip-researching { background: var(--accent); animation: pip-pulse 1s ease-in-out infinite; }
+.pip-failed      { background: var(--red); }
+
 /* ── Responsive breakpoints ─────────────────────────────────── */
 @media (max-width: 860px) {
   .detail-body { grid-template-columns: 1fr; }
@@ -430,10 +475,18 @@ tr.data-row.expanded { background: var(--surface-2); box-shadow: inset 3px 0 0 v
       <option value="adj_count">Adj. pubs ↓</option>
     </select>
   </div>
+  <div id="research-toolbar">
+  <input type="checkbox" id="sel-all-chk" onchange="toggleSelectAll(this.checked)"
+    style="accent-color:var(--accent);cursor:pointer;">
+  <span id="sel-count">0 selected</span>
+  <button class="res-btn" onclick="researchSelected()">Research Selected (<span id="sel-n">0</span>)</button>
+  <button class="res-btn all" onclick="researchAll()">Research All Unresearched</button>
+</div>
   <div id="statusbar"><span id="sbText"></span><span id="sbRewritten" style="display:none;font-style:italic;color:var(--accent)"></span></div>
   <div id="main">
     <table id="table">
       <thead><tr>
+        <th style="width:28px"></th>
         <th style="width:38px"></th>
         <th>Name</th>
         <th>University</th>
@@ -517,9 +570,16 @@ let inListSet = new Set();
 let debounceTimer = null;
 let fetchController = null;
 
-// Toast stub — full implementation added in Task 7
+// ── Toast ─────────────────────────────────────────────────────
+let _toastTimer = null;
 function showToast(msg, type) {
-  console.log('[toast]', type, msg);
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.className = 'show' + (type ? ' t-' + type : '');
+  clearTimeout(_toastTimer);
+  if (type === 'green') {
+    _toastTimer = setTimeout(() => { el.className = ''; }, 4000);
+  }
 }
 
 // ── Import tab state ───────────────────────────────────────────
@@ -651,6 +711,101 @@ function doImportSelected() {
       fetchAndRender();  // refresh directory tab
     })
     .catch(err => showToast(`Import failed: ${err.message}`, 'red'));
+}
+
+// ── Research controls ──────────────────────────────────────────
+let selectedIds = new Set();
+let researchEventSource = null;
+
+function updateSelectionUI() {
+  const n = selectedIds.size;
+  const toolbar = document.getElementById('research-toolbar');
+  toolbar.classList.toggle('show', n > 0);
+  document.getElementById('sel-count').textContent = n + ' selected';
+  document.getElementById('sel-n').textContent = n;
+}
+
+function toggleProfessorCheckbox(id, checked) {
+  if (checked) selectedIds.add(id); else selectedIds.delete(id);
+  updateSelectionUI();
+}
+
+function toggleSelectAll(checked) {
+  document.querySelectorAll('.prof-chk').forEach(cb => {
+    cb.checked = checked;
+    const id = parseInt(cb.dataset.id);
+    if (checked) selectedIds.add(id); else selectedIds.delete(id);
+  });
+  updateSelectionUI();
+}
+
+function researchSelected() {
+  const ids = [...selectedIds];
+  selectedIds.clear();
+  updateSelectionUI();
+  startResearch(ids);
+}
+
+function researchAll() {
+  startResearch(null);
+}
+
+function startResearch(ids) {
+  fetch('/api/research', {
+    method:  'POST',
+    headers: {'Content-Type': 'application/json'},
+    body:    JSON.stringify(ids !== null ? {ids} : {}),
+  })
+    .then(r => {
+      if (r.status === 409) throw new Error('Research already running');
+      if (!r.ok) throw new Error('Failed to start research');
+      return r.json();
+    })
+    .then(data => {
+      showToast(`Researching ${data.total} professors\u2026`);
+      openResearchStream(data.total);
+    })
+    .catch(err => showToast(err.message, 'red'));
+}
+
+function openResearchStream(total) {
+  if (researchEventSource) researchEventSource.close();
+  let doneCount = 0;
+  researchEventSource = new EventSource('/api/research/stream');
+  researchEventSource.onmessage = e => {
+    const evt = JSON.parse(e.data);
+    if (evt.type === 'state' && evt.running) {
+      doneCount = evt.done;
+      showToast(`Researching ${evt.total} professors\u2026 (${doneCount}/${evt.total} done)`);
+    }
+    if (evt.type === 'progress') {
+      doneCount++;
+      showToast(`Researching ${total} professors\u2026 (${doneCount}/${total} done)`);
+      updateProfessorPip(evt.id, evt.status);
+    }
+    if (evt.type === 'done') {
+      showToast(`Done. ${evt.total} profiles updated.`, 'green');
+      researchEventSource.close();
+      researchEventSource = null;
+      setTimeout(fetchAndRender, 500);
+    }
+  };
+  researchEventSource.onerror = () => {
+    if (researchEventSource) {
+      researchEventSource.close();
+      researchEventSource = null;
+    }
+  };
+}
+
+function updateProfessorPip(id, status) {
+  const pip = document.querySelector(`.prof-pip[data-prof-id="${id}"]`);
+  if (!pip) return;
+  if (status === 'done') {
+    pip.className = 'prof-pip pip-done';
+  } else if (status === 'failed') {
+    pip.className = 'prof-pip pip-failed';
+  }
 }
 
 // parse keywords stored as either JSON array or comma-string
@@ -818,12 +973,13 @@ function render() {
     tr.dataset.id = p.id;
     const subParts = [p.university, p.h_index ? `h\u00a0${p.h_index}` : null].filter(Boolean);
     tr.innerHTML = `
+      <td style="padding:.5rem .4rem;width:28px;"><input type="checkbox" class="prof-chk" data-id="${p.id}" onchange="toggleProfessorCheckbox(${p.id}, this.checked)" style="accent-color:var(--accent);cursor:pointer;"></td>
       <td style="text-align:center">
         <button class="bm-btn${isSaved ? ' saved' : ''}" data-id="${p.id}" title="${isSaved ? 'Remove from list' : 'Add to list'}">${isSaved ? '★' : '☆'}</button>
       </td>
       <td>
         <div class="name-cell">
-          <span class="prof-pip ${p.summary ? 'pip-done' : 'pip-pending'}" title="${p.summary ? 'Profile fetched' : 'Pending'}"></span>
+          <span class="prof-pip ${p.summary ? 'pip-done' : 'pip-pending'}" data-prof-id="${p.id}" title="${p.summary ? 'Profile fetched' : 'Pending'}"></span>
           <div class="name-wrap">
             <span class="prof-name">${p.name}</span>
             <div class="name-sub">${subParts.join('<span class="name-sub-dot">·</span>')}</div>
@@ -842,7 +998,7 @@ function render() {
     const dtr = document.createElement('tr');
     dtr.className = 'detail-row';
     const dtd = document.createElement('td');
-    dtd.colSpan = 7;
+    dtd.colSpan = 8;
 
     const wrap = document.createElement('div');
     wrap.className = 'detail-wrap';
@@ -858,6 +1014,7 @@ function render() {
 
     tr.addEventListener('click', async e => {
       if (e.target.classList.contains('bm-btn')) return;
+      if (e.target.classList.contains('prof-chk')) return;
       const isOpen = wrap.classList.contains('open');
       document.querySelectorAll('.detail-wrap.open').forEach(w => {
         w.classList.remove('open');
@@ -883,7 +1040,7 @@ function render() {
 
 // ── Detail builders ───────────────────────────────────────────
 function buildPreview(p) {
-  if (!p.summary) return `<div class="detail-body"><div class="no-profile">No profile yet. Run: <code>python research.py --name "${p.name}"</code></div></div>`;
+  if (!p.summary) return `<div class="detail-body"><div class="no-profile">No research profile yet.&nbsp;<button class="res-btn" style="display:inline;padding:.2rem .6rem;font-size:.7rem;" onclick="startResearch([${p.id}]);event.stopPropagation();">Research</button></div></div>`;
   const kws = parseKws(p.keywords);
   return `
     <div class="detail-body">
@@ -900,7 +1057,7 @@ function buildPreview(p) {
 }
 
 function buildFull(p) {
-  if (!p.summary) return `<div class="detail-body"><div class="no-profile">No profile yet. Run: <code>python research.py --name "${p.name}"</code></div></div>`;
+  if (!p.summary) return `<div class="detail-body"><div class="no-profile">No research profile yet.&nbsp;<button class="res-btn" style="display:inline;padding:.2rem .6rem;font-size:.7rem;" onclick="startResearch([${p.id}]);event.stopPropagation();">Research</button></div></div>`;
 
   const kws = parseKws(p.keywords);
   let papers = [];
@@ -1037,5 +1194,6 @@ document.getElementById('sortBy').addEventListener('change', render);
 
 load();
 </script>
+<div id="toast"></div>
 </body>
 </html>
