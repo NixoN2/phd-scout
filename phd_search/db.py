@@ -1,7 +1,8 @@
+import os
 import sqlite3
 from pathlib import Path
 
-DB_PATH = Path(__file__).parent / "professors.db"
+DB_PATH: Path = Path(os.environ.get("PHD_DB_PATH", "professors.db"))
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS professors (
@@ -43,23 +44,29 @@ CREATE TABLE IF NOT EXISTS research_profiles (
 );
 """
 
-def get_conn():
+
+def get_conn() -> sqlite3.Connection:
+    """Return a SQLite connection with Row factory enabled."""
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
     return conn
 
-def init_db():
+
+def init_db() -> None:
+    """Create all tables if they do not already exist."""
     with get_conn() as conn:
         conn.executescript(SCHEMA)
 
-def migrate_db():
-    """Add columns that were added after initial schema. Safe to run multiple times."""
+
+def migrate_db() -> None:
+    """Apply additive schema changes. Safe to run multiple times."""
     with get_conn() as conn:
         try:
             conn.execute("ALTER TABLE research_profiles ADD COLUMN embedding BLOB")
         except sqlite3.OperationalError as e:
             if "duplicate column name" not in str(e).lower():
                 raise
+
 
 if __name__ == "__main__":
     init_db()

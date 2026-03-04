@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 
 import numpy as np
+from numpy.typing import NDArray
 
 _MODEL_NAME = "BAAI/bge-small-en-v1.5"
 # Persist the model in ~/.cache/phd-search so it survives reboots.
@@ -31,7 +32,7 @@ def build_professor_text(p: dict) -> str:
     Handles None/missing fields gracefully.
     keywords and recent_papers may be either Python lists or JSON strings.
     """
-    parts = []
+    parts: list[str] = []
 
     if p.get("summary"):
         parts.append(p["summary"])
@@ -59,14 +60,18 @@ def build_professor_text(p: dict) -> str:
             except (json.JSONDecodeError, TypeError):
                 plist = []
         if isinstance(plist, list):
-            titles = [str(pp["title"]) for pp in plist if isinstance(pp, dict) and pp.get("title")]
+            titles = [
+                str(pp["title"])
+                for pp in plist
+                if isinstance(pp, dict) and pp.get("title")
+            ]
             if titles:
                 parts.append(". ".join(titles))
 
     return ". ".join(parts) if parts else ""
 
 
-def embed_one(text: str) -> np.ndarray:
+def embed_one(text: str) -> NDArray[np.float32]:
     """Embed a single string, return a normalised float32 vector."""
     if not text or not text.strip():
         raise ValueError("Cannot embed empty text")
@@ -78,10 +83,13 @@ def embed_one(text: str) -> np.ndarray:
     return vec
 
 
-def cosine_similarities(query: np.ndarray, matrix: np.ndarray) -> np.ndarray:
-    """Compute cosine similarity between query vector and each row of matrix.
+def cosine_similarities(
+    query: NDArray[np.float32],
+    matrix: NDArray[np.float32],
+) -> NDArray[np.float32]:
+    """Compute cosine similarity between query and each row of matrix.
 
     Both query and matrix rows are assumed to be pre-normalised (unit vectors),
-    so this is just a dot product.
+    so this reduces to a dot product.
     """
     return matrix @ query

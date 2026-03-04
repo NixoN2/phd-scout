@@ -1,0 +1,42 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "phd-search"
+version = "0.1.0"
+description = "Local web app for finding PhD advisor candidates"
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.11"
+dependencies = [
+    "aiohttp==3.9.5",
+    "anthropic==0.40.0",
+    "beautifulsoup4==4.12.3",
+    "fastembed==0.7.4",
+    "lxml==5.2.2",
+    "numpy==2.4.2",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=7"]
+
+[project.scripts]
+phd-search = "phd_search.__main__:main"
+
+[project.urls]
+Repository = "https://github.com/your-username/phd-search"
+Issues = "https://github.com/your-username/phd-search/issues"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["phd_search*"]
+
+[tool.setuptools.package-data]
+phd_search = ["static/*", "prompts/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "integration: marks tests that make real external network or API calls (may be slow or flaky)",
+]

@@ -20,24 +20,25 @@ A local web app for finding and tracking PhD advisor candidates. It pulls facult
 ```bash
 git clone https://github.com/your-username/phd-search
 cd phd-search
-bash install.sh
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -e .
+phd-search setup          # initialises the database and pre-downloads the embedding model (~65 MB)
 ```
-
-`install.sh` creates a virtualenv, installs dependencies, initialises the SQLite database, and pre-downloads the embedding model (~65 MB, cached in `~/.cache/phd-search`). It is safe to re-run.
 
 ## Running
 
 ```bash
 source .venv/bin/activate
 export ANTHROPIC_API_KEY=sk-ant-...
-python serve.py
+phd-search serve
 ```
 
 Open `http://localhost:8080` in your browser.
 
 Optional flags:
 ```
-python serve.py --port 9000
+phd-search serve --port 9000
 ```
 
 ## Configuration
@@ -47,6 +48,7 @@ python serve.py --port 9000
 | `ANTHROPIC_API_KEY` | — | Anthropic API key (required unless using Bedrock) |
 | `USE_BEDROCK` | unset | Set to `1` to use AWS Bedrock instead of the direct API |
 | `ANTHROPIC_DEFAULT_HAIKU_MODEL` | `claude-haiku-4-5-20251001` | Model used for profile synthesis |
+| `PHD_DB_PATH` | `professors.db` | Path to the SQLite database file |
 | `FASTEMBED_CACHE_PATH` | `~/.cache/phd-search/fastembed` | Where the local embedding model is stored |
 
 When `USE_BEDROCK=1`, the app uses `anthropic.AnthropicBedrock()` and reads standard AWS credentials from the environment (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION`).
@@ -61,13 +63,14 @@ Profile synthesis fetches each professor's DBLP publications, OpenAlex citation 
 
 ## Customising the research prompt
 
-The prompt used to synthesise profiles lives in `prompts/research_professor.txt`. Edit it to match your background and interests — for example, you can add a section describing your own research so the model can flag particularly strong matches.
+The prompt used to synthesise profiles lives in `phd_search/prompts/research_professor.txt`. Edit it to match your background and interests — for example, you can add a section describing your own research so the model can flag particularly strong matches.
 
 ## Running tests
 
 ```bash
-pip install pytest
-pytest tests/
+pip install -e ".[dev]"
+pytest tests/ -m "not integration"         # fast, no network required
+pytest tests/                              # includes live API/network tests
 ```
 
 ## Data sources

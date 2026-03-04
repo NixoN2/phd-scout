@@ -1,13 +1,26 @@
-# tests/test_csrankings_fetcher.py
-import sys, os
-sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
-
 from unittest.mock import patch
-import csrankings_fetcher as cf
 
-FACULTY_CSV = "name,affiliation,homepage,scholarid\nAlice Smith,MIT,https://alice.mit.edu,alice\nBob Jones,Stanford,https://bob.stanford.edu,bob\n"
-COUNTRY_CSV = "institution,region,countryabbrv\nMIT,USA,us\nStanford,USA,us\n"
-AUTHOR_INFO_CSV = "name,area,count,adjustedcount\nAlice Smith,aaai,5,3.0\nAlice Smith,ccs,3,2.1\nBob Jones,sosp,20,15.3\n"
+import pytest
+
+from phd_search import csrankings_fetcher as cf
+
+FACULTY_CSV = (
+    "name,affiliation,homepage,scholarid\n"
+    "Alice Smith,MIT,https://alice.mit.edu,alice\n"
+    "Bob Jones,Stanford,https://bob.stanford.edu,bob\n"
+)
+COUNTRY_CSV = (
+    "institution,region,countryabbrv\n"
+    "MIT,USA,us\n"
+    "Stanford,USA,us\n"
+)
+# Use real venue codes (e.g. aaai, ccs) — not area codes
+AUTHOR_INFO_CSV = (
+    "name,area,count,adjustedcount\n"
+    "Alice Smith,aaai,5,3.0\n"
+    "Alice Smith,ccs,3,2.1\n"
+    "Bob Jones,sosp,20,15.3\n"
+)
 
 
 def _make_fetcher(faculty=FACULTY_CSV, country=COUNTRY_CSV, author=AUTHOR_INFO_CSV):
@@ -39,12 +52,16 @@ def test_professor_has_expected_fields():
     assert alice["homepage_url"] == "https://alice.mit.edu"
     assert alice["country"] == "United States"
     assert "Artificial Intelligence" in alice["areas"]
-    assert alice["pub_count"] == 8   # 5 + 3
+    assert alice["pub_count"] == 8    # 5 + 3
     assert abs(alice["adj_count"] - 5.1) < 0.01
 
 
 def test_filter_by_country():
-    country_csv = "institution,region,countryabbrv\nMIT,USA,us\nStanford,Europe,de\n"
+    country_csv = (
+        "institution,region,countryabbrv\n"
+        "MIT,USA,us\n"
+        "Stanford,Europe,de\n"
+    )
     with patch.object(cf, "_fetch_url", side_effect=_make_fetcher(country=country_csv)):
         cf._cache.clear()
         result = cf.fetch_csrankings({"country": "us"})
@@ -89,5 +106,4 @@ def test_cache_is_used_on_second_call():
         cf._cache.clear()
         cf.fetch_csrankings({})
         cf.fetch_csrankings({})
-    # 3 CSV files fetched only once total
-    assert mock_fetch.call_count == 3
+    assert mock_fetch.call_count == 3  # 3 CSV files fetched only once

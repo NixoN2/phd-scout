@@ -1,17 +1,29 @@
 """Async fetchers for professor data from DBLP, OpenAlex, and arXiv."""
 
+import logging
 import re
 import xml.etree.ElementTree as ET
 from urllib.parse import quote
 
 import aiohttp
 
+_log = logging.getLogger(__name__)
+
+# How many items to keep from each source
+_MAX_DBLP_PUBLICATIONS = 20
+_OPENALEX_CANDIDATE_AUTHORS = 5
+_MAX_OPENALEX_WORKS = 10
+_MAX_ARXIV_PAPERS = 10
+
 
 def _reconstruct_abstract(inverted_index: dict) -> str:
-    """inverted_index maps word -> [position, ...]. Reconstruct ordered text."""
+    """Reconstruct an abstract from an OpenAlex inverted index.
+
+    The index maps word -> [position, ...]. Positions are sorted and joined.
+    """
     if not inverted_index:
         return ""
-    positions = {}
+    positions: dict[int, str] = {}
     for word, pos_list in inverted_index.items():
         for pos in pos_list:
             positions[pos] = word
@@ -35,7 +47,9 @@ async def fetch_dblp(dblp_url: str) -> dict | None:
         xml_url = f"https://dblp.org/pid/{pid}.xml"
 
         async with aiohttp.ClientSession() as session:
-            async with session.get(xml_url, timeout=aiohttp.ClientTimeout(total=30)) as resp:
+            async with session.get(
+                xml_url, timeout=aiohttp.ClientTimeout(total=30)
+            ) as resp:
                 if resp.status != 200:
                     return None
                 content = await resp.text()
@@ -44,37 +58,29 @@ async def fetch_dblp(dblp_url: str) -> dict | None:
 
         publications = []
         for r_elem in root.findall(".//r"):
-            # Each <r> wraps exactly one publication type element
             for pub_elem in r_elem:
                 title_elem = pub_elem.find("title")
                 year_elem = pub_elem.find("year")
                 if title_elem is None or year_elem is None:
                     continue
 
-                title = (title_elem.text or "").strip()
-                # Strip trailing period that DBLP sometimes adds
-                title = title.rstrip(".")
+                title = (title_elem.text or "").strip().rstrip(".")
                 try:
                     year = int(year_elem.text)
                 except (TypeError, ValueError):
                     continue
 
-                # Venue: prefer booktitle (conference), fall back to journal
-                venue_elem = pub_elem.find("booktitle")
-                if venue_elem is None:
-                    venue_elem = pub_elem.find("journal")
+                venue_elem = pub_elem.find("booktitle") or pub_elem.find("journal")
                 venue = (venue_elem.text or "").strip() if venue_elem is not None else ""
 
                 publications.append({"title": title, "year": year, "venue": venue})
-                break  # only one pub per <r>
+                break  # only one publication per <r>
 
-        # Sort by year descending, keep top 20
         publications.sort(key=lambda p: p["year"], reverse=True)
-        publications = publications[:20]
+        return {"publications": publications[:_MAX_DBLP_PUBLICATIONS]}
 
-        return {"publications": publications}
-
-    except Exception:
+    except (aiohttp.ClientError, TimeoutError, ET.ParseError, ValueError, KeyError) as e:
+        _log.debug("fetch_dblp failed for %s: %s", dblp_url, e)
         return None
 
 
@@ -90,10 +96,9 @@ async def fetch_openalex(name: str, university: str) -> dict | None:
         or None on failure.
     """
     try:
-        encoded_name = quote(name)
         search_url = (
             f"https://api.openalex.org/authors"
-            f"?search={encoded_name}&per_page=5"
+            f"?search={quote(name)}&per_page={_OPENALEX_CANDIDATE_AUTHORS}"
         )
 
         async with aiohttp.ClientSession() as session:
@@ -108,38 +113,33 @@ async def fetch_openalex(name: str, university: str) -> dict | None:
         if not results:
             return None
 
-        # Try to match by institution name
-        matched = None
+        # Prefer a result whose institution name contains the university string
         university_lower = university.lower()
-        for result in results:
-            institutions = result.get("last_known_institutions") or []
-            for inst in institutions:
-                if university_lower in inst.get("display_name", "").lower():
-                    matched = result
-                    break
-            if matched:
-                break
+        matched = next(
+            (
+                r for r in results
+                if any(
+                    university_lower in inst.get("display_name", "").lower()
+                    for inst in (r.get("last_known_institutions") or [])
+                )
+            ),
+            results[0],  # fall back to first result
+        )
 
-        # Fall back to first result if no institution match
-        if matched is None:
-            matched = results[0]
-
-        # Extract author_id from OpenAlex URL (last path segment)
         author_id = matched["id"].rstrip("/").split("/")[-1]
-
         h_index = matched.get("summary_stats", {}).get("h_index", 0)
         cited_by_count = matched.get("cited_by_count", 0)
         works_count = matched.get("works_count", 0)
+        topics = [
+            t["display_name"]
+            for t in matched.get("topics", [])[:5]
+            if "display_name" in t
+        ]
 
-        # Extract top 5 topics
-        raw_topics = matched.get("topics", [])
-        topics = [t["display_name"] for t in raw_topics[:5] if "display_name" in t]
-
-        # Fetch recent works
         works_url = (
             f"https://api.openalex.org/works"
             f"?filter=author.id:{author_id}"
-            f"&sort=publication_date:desc&per_page=10"
+            f"&sort=publication_date:desc&per_page={_MAX_OPENALEX_WORKS}"
             f"&select=title,publication_year,primary_location,abstract_inverted_index,topics"
         )
 
@@ -153,34 +153,19 @@ async def fetch_openalex(name: str, university: str) -> dict | None:
 
         works = []
         for work in works_data.get("results", []):
-            title = work.get("title") or ""
-            year = work.get("publication_year")
-
-            # Venue from primary_location
-            venue = ""
-            primary_loc = work.get("primary_location") or {}
-            source = primary_loc.get("source") or {}
-            if source:
-                venue = source.get("display_name", "")
-
-            # Reconstruct abstract from inverted index
-            abstract = _reconstruct_abstract(
-                work.get("abstract_inverted_index") or {}
-            )
-
-            # Work-level topics (top 3)
-            work_topics = [
-                t["display_name"]
-                for t in (work.get("topics") or [])[:3]
-                if "display_name" in t
-            ]
-
+            source = (work.get("primary_location") or {}).get("source") or {}
             works.append({
-                "title": title,
-                "year": year,
-                "venue": venue,
-                "abstract": abstract,
-                "topics": work_topics,
+                "title": work.get("title") or "",
+                "year": work.get("publication_year"),
+                "venue": source.get("display_name", ""),
+                "abstract": _reconstruct_abstract(
+                    work.get("abstract_inverted_index") or {}
+                ),
+                "topics": [
+                    t["display_name"]
+                    for t in (work.get("topics") or [])[:3]
+                    if "display_name" in t
+                ],
             })
 
         return {
@@ -192,7 +177,8 @@ async def fetch_openalex(name: str, university: str) -> dict | None:
             "works": works,
         }
 
-    except Exception:
+    except (aiohttp.ClientError, TimeoutError, ValueError, KeyError) as e:
+        _log.debug("fetch_openalex failed for %s: %s", name, e)
         return None
 
 
@@ -209,7 +195,7 @@ async def fetch_arxiv(lastname: str) -> dict | None:
         url = (
             f"https://export.arxiv.org/api/query"
             f"?search_query=au:{quote(lastname)}"
-            f"&start=0&max_results=10"
+            f"&start=0&max_results={_MAX_ARXIV_PAPERS}"
             f"&sortBy=submittedDate&sortOrder=descending"
         )
 
@@ -220,6 +206,7 @@ async def fetch_arxiv(lastname: str) -> dict | None:
                 content = await resp.text()
 
         ns = "http://www.w3.org/2005/Atom"
+        arxiv_ns = "http://arxiv.org/schemas/atom"
         root = ET.fromstring(content)
 
         papers = []
@@ -229,22 +216,18 @@ async def fetch_arxiv(lastname: str) -> dict | None:
             published_elem = entry.find(f"{{{ns}}}published")
 
             title = (title_elem.text or "").strip() if title_elem is not None else ""
-            abstract = (
-                (summary_elem.text or "").strip() if summary_elem is not None else ""
+            abstract = (summary_elem.text or "").strip() if summary_elem is not None else ""
+            year = (
+                published_elem.text[:4]
+                if published_elem is not None and published_elem.text
+                else ""
             )
-            year = ""
-            if published_elem is not None and published_elem.text:
-                year = published_elem.text[:4]
 
-            # Categories: term attribute of <category> elements
-            # arXiv uses arxiv namespace for primary category and Atom for others
-            categories = []
-            for cat in entry.findall(f"{{{ns}}}category"):
-                term = cat.get("term", "")
-                if term:
-                    categories.append(term)
-            # Also check arxiv namespace tags
-            arxiv_ns = "http://arxiv.org/schemas/atom"
+            categories = [
+                cat.get("term", "")
+                for cat in entry.findall(f"{{{ns}}}category")
+                if cat.get("term")
+            ]
             for cat in entry.findall(f"{{{arxiv_ns}}}primary_category"):
                 term = cat.get("term", "")
                 if term and term not in categories:
@@ -260,5 +243,6 @@ async def fetch_arxiv(lastname: str) -> dict | None:
 
         return {"papers": papers}
 
-    except Exception:
+    except (aiohttp.ClientError, TimeoutError, ET.ParseError, ValueError) as e:
+        _log.debug("fetch_arxiv failed for %s: %s", lastname, e)
         return None

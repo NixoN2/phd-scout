@@ -1,21 +1,20 @@
-import sys, os, queue
-sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
-
+import queue
 from unittest.mock import patch
-import research
+
+from phd_search import research
 
 
-def _fake_research(professor):
-    pass  # no-op
+def _noop(professor):
+    pass
 
 
 def test_run_job_emits_progress_event_per_professor():
     profs = [
         {"id": 1, "name": "Alice", "university": "MIT", "homepage_url": None},
-        {"id": 2, "name": "Bob",   "university": "Stanford", "homepage_url": None},
+        {"id": 2, "name": "Bob", "university": "Stanford", "homepage_url": None},
     ]
     q = queue.Queue()
-    with patch.object(research, "research_professor", side_effect=_fake_research):
+    with patch.object(research, "research_professor", side_effect=_noop):
         research.run_job(profs, q)
     events = []
     while not q.empty():
@@ -29,8 +28,10 @@ def test_run_job_emits_progress_event_per_professor():
 def test_run_job_emits_failed_on_exception():
     profs = [{"id": 99, "name": "Broken", "university": "X", "homepage_url": None}]
     q = queue.Queue()
+
     def boom(prof):
         raise RuntimeError("network error")
+
     with patch.object(research, "research_professor", side_effect=boom):
         research.run_job(profs, q)
     events = list(q.queue)
@@ -42,7 +43,7 @@ def test_run_job_emits_failed_on_exception():
 def test_run_job_progress_includes_id_and_name():
     profs = [{"id": 7, "name": "Carol", "university": "Y", "homepage_url": None}]
     q = queue.Queue()
-    with patch.object(research, "research_professor", side_effect=_fake_research):
+    with patch.object(research, "research_professor", side_effect=_noop):
         research.run_job(profs, q)
     events = list(q.queue)
     prog = events[0]
@@ -56,7 +57,7 @@ def test_run_job_done_event_has_total():
         {"id": 2, "name": "B", "university": "Y", "homepage_url": None},
     ]
     q = queue.Queue()
-    with patch.object(research, "research_professor", side_effect=_fake_research):
+    with patch.object(research, "research_professor", side_effect=_noop):
         research.run_job(profs, q)
     events = list(q.queue)
     done = [e for e in events if e["type"] == "done"]

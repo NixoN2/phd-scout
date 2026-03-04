@@ -3,10 +3,10 @@
 import csv
 import io
 import re
+import threading
 import time
 import urllib.error
 import urllib.request
-import threading as _threading
 from collections import defaultdict
 
 # DBLP appends " 0001", " 0002", … to disambiguate people with identical names.
@@ -15,14 +15,15 @@ _DBLP_SUFFIX = re.compile(r"\s+\d+$")
 
 _BASE = "https://raw.githubusercontent.com/emeryberger/CSrankings/gh-pages"
 _URLS = {
-    "faculty":  f"{_BASE}/csrankings.csv",
-    "country":  f"{_BASE}/institutions.csv",
-    "author":   f"{_BASE}/generated-author-info.csv",
+    "faculty": f"{_BASE}/csrankings.csv",
+    "country": f"{_BASE}/institutions.csv",
+    "author":  f"{_BASE}/generated-author-info.csv",
 }
 
 _cache: dict = {}
-_cache_lock = _threading.Lock()
+_cache_lock = threading.Lock()
 _CACHE_TTL = 3600  # 1 hour
+
 
 # ---------------------------------------------------------------------------
 # Venue → canonical area code
@@ -140,7 +141,7 @@ COUNTRY_NAMES: dict[str, str] = {
 
 # Reverse lookups (built once at module load, after dicts are defined)
 _COUNTRY_BY_NAME: dict[str, str] = {v.lower(): k for k, v in COUNTRY_NAMES.items()}
-_AREA_BY_NAME:    dict[str, str] = {v.lower(): k for k, v in AREA_NAMES.items()}
+_AREA_BY_NAME: dict[str, str] = {v.lower(): k for k, v in AREA_NAMES.items()}
 
 
 def _fetch_url(url: str) -> str:
@@ -155,7 +156,7 @@ def _fetch_url(url: str) -> str:
 
 
 def _load_data() -> tuple[list[dict], dict[str, str], dict[str, list[dict]]]:
-    """Return (faculty_rows, institution->country_code, name->area_rows). Uses cache."""
+    """Return (faculty_rows, institution->country_code, name->area_rows). Uses TTL cache."""
     now = time.time()
     with _cache_lock:
         if _cache.get("ts", 0) + _CACHE_TTL > now:
@@ -165,7 +166,6 @@ def _load_data() -> tuple[list[dict], dict[str, str], dict[str, list[dict]]]:
         country_text = _fetch_url(_URLS["country"])
         author_text  = _fetch_url(_URLS["author"])
 
-        # Strip DBLP disambiguation suffixes and deduplicate by (name, affiliation)
         seen_faculty: dict[tuple, dict] = {}
         for row in csv.DictReader(io.StringIO(faculty_text)):
             row["name"] = _DBLP_SUFFIX.sub("", row.get("name", "")).strip()
@@ -174,9 +174,10 @@ def _load_data() -> tuple[list[dict], dict[str, str], dict[str, list[dict]]]:
                 seen_faculty[key] = row
         faculty_rows = list(seen_faculty.values())
 
-        country_map: dict[str, str] = {}
-        for row in csv.DictReader(io.StringIO(country_text)):
-            country_map[row["institution"]] = row.get("countryabbrv", "").lower()
+        country_map: dict[str, str] = {
+            row["institution"]: row.get("countryabbrv", "").lower()
+            for row in csv.DictReader(io.StringIO(country_text))
+        }
 
         author_map: dict[str, list[dict]] = defaultdict(list)
         for row in csv.DictReader(io.StringIO(author_text)):
@@ -187,18 +188,13 @@ def _load_data() -> tuple[list[dict], dict[str, str], dict[str, list[dict]]]:
                 "adj":   float(row.get("adjustedcount", 0) or 0),
             })
 
-        _cache.update({"ts": now, "faculty": faculty_rows, "country": country_map, "author": author_map})
+        _cache.update({
+            "ts": now,
+            "faculty": faculty_rows,
+            "country": country_map,
+            "author": author_map,
+        })
         return faculty_rows, country_map, author_map
-
-
-def _venues_to_area_names(venue_list: list[str]) -> list[str]:
-    """Map a list of venue codes to deduplicated area names."""
-    seen: dict[str, str] = {}  # area_code → name, preserves insertion order
-    for venue in venue_list:
-        code = VENUE_TO_AREA.get(venue)
-        if code and code not in seen:
-            seen[code] = AREA_NAMES[code]
-    return list(seen.values())
 
 
 def fetch_csrankings(filters: dict) -> list[dict]:
@@ -213,23 +209,23 @@ def fetch_csrankings(filters: dict) -> list[dict]:
     """
     faculty_rows, country_map, author_map = _load_data()
 
-    # Resolve country: accept full name or 2-letter code
     country_raw = (filters.get("country") or "").strip()
-    if len(country_raw) > 2:
-        country_f = _COUNTRY_BY_NAME.get(country_raw.lower(), country_raw.lower())
-    else:
-        country_f = country_raw.lower()
+    country_f = (
+        _COUNTRY_BY_NAME.get(country_raw.lower(), country_raw.lower())
+        if len(country_raw) > 2
+        else country_raw.lower()
+    )
 
-    # Resolve area: accept full name or area code
     area_raw = (filters.get("area") or "").strip()
-    if area_raw and area_raw not in AREA_NAMES:
-        area_code_f = _AREA_BY_NAME.get(area_raw.lower(), area_raw.lower())
-    else:
-        area_code_f = area_raw.lower()
+    area_code_f = (
+        _AREA_BY_NAME.get(area_raw.lower(), area_raw.lower())
+        if area_raw and area_raw not in AREA_NAMES
+        else area_raw.lower()
+    )
 
     min_pub = filters.get("min_pub")
     min_adj = filters.get("min_adj")
-    q       = (filters.get("q") or "").lower().strip()
+    q = (filters.get("q") or "").lower().strip()
 
     results = []
     for row in faculty_rows:
@@ -242,7 +238,9 @@ def fetch_csrankings(filters: dict) -> list[dict]:
         country_code = country_map.get(affiliation, "")
         area_rows    = author_map.get(name, [])
         venues       = [a["area"] for a in area_rows]
-        area_codes   = list(dict.fromkeys(VENUE_TO_AREA[v] for v in venues if v in VENUE_TO_AREA))
+        area_codes   = list(dict.fromkeys(
+            VENUE_TO_AREA[v] for v in venues if v in VENUE_TO_AREA
+        ))
         pub_count    = sum(a["count"] for a in area_rows)
         adj_count    = sum(a["adj"]   for a in area_rows)
 
@@ -257,25 +255,22 @@ def fetch_csrankings(filters: dict) -> list[dict]:
         if q and q not in name.lower() and q not in affiliation.lower():
             continue
 
-        scholar_url = (
-            f"https://scholar.google.com/citations?user={scholar_id}"
-            if scholar_id else None
-        )
-
         area_names = [AREA_NAMES[c] for c in area_codes]
-
         results.append({
-            "name":        name,
-            "university":  affiliation,
+            "name":         name,
+            "university":   affiliation,
             "homepage_url": homepage or None,
-            "scholar_url": scholar_url,
-            "dblp_url":    dblp_url or None,
-            "country":     COUNTRY_NAMES.get(country_code, country_code or None),
+            "scholar_url":  (
+                f"https://scholar.google.com/citations?user={scholar_id}"
+                if scholar_id else None
+            ),
+            "dblp_url":     dblp_url or None,
+            "country":      COUNTRY_NAMES.get(country_code, country_code or None),
             "country_code": country_code or None,
-            "areas":       " · ".join(area_names) if area_names else None,
-            "pub_count":   pub_count or None,
-            "adj_count":   round(adj_count, 2) if adj_count else None,
-            "source":      "csrankings",
+            "areas":        " · ".join(area_names) if area_names else None,
+            "pub_count":    pub_count or None,
+            "adj_count":    round(adj_count, 2) if adj_count else None,
+            "source":       "csrankings",
         })
 
     return results
@@ -285,22 +280,19 @@ def get_meta() -> dict:
     """Return autocomplete metadata: countries, areas, and institutions present in the data."""
     faculty_rows, country_map, _ = _load_data()
 
-    seen_codes = set(
-        country_map.get(row.get("affiliation", ""), "")
-        for row in faculty_rows
-    )
+    seen_codes = {country_map.get(row.get("affiliation", ""), "") for row in faculty_rows}
     seen_codes.discard("")
 
-    countries = sorted(
-        [{"code": c, "name": COUNTRY_NAMES.get(c, c.upper())} for c in seen_codes],
-        key=lambda x: x["name"],
-    )
-    areas = sorted(
-        [{"code": k, "name": v} for k, v in AREA_NAMES.items()],
-        key=lambda x: x["name"],
-    )
-    institutions = sorted(set(
-        row.get("affiliation", "") for row in faculty_rows if row.get("affiliation")
-    ))
-
-    return {"countries": countries, "areas": areas, "institutions": institutions}
+    return {
+        "countries": sorted(
+            [{"code": c, "name": COUNTRY_NAMES.get(c, c.upper())} for c in seen_codes],
+            key=lambda x: x["name"],
+        ),
+        "areas": sorted(
+            [{"code": k, "name": v} for k, v in AREA_NAMES.items()],
+            key=lambda x: x["name"],
+        ),
+        "institutions": sorted(
+            row.get("affiliation", "") for row in faculty_rows if row.get("affiliation")
+        ),
+    }

@@ -5,5 +5,8 @@ __pycache__/
 data/
 .claude/
 .pytest_cache/
+*.egg-info/
+dist/
+build/
 docs/plans/
 tests/test_csrankings_parser.py
