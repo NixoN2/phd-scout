@@ -7,7 +7,7 @@ Homepage: {homepage_url}
 
 ## Pre-fetched Structured Data
 
-### DBLP Publications (up to 20 recent)
+### DBLP Publications (up to 20 recent, for venue/topic context only)
 {dblp_data}
 
 ### OpenAlex Profile
@@ -34,6 +34,7 @@ Return ONLY a valid JSON object — no other text before or after:
   "recent_papers": [
     {{"title": "...", "year": 2025, "venue": "PLDI", "abstract": "1-2 sentence summary of what this paper does"}}
   ],
+  "note": "Include up to 5 recent_papers with abstracts. Prefer papers with abstracts available in the OpenAlex or arXiv data above.",
   "fit_score": 3,
   "h_index": 54,
   "cited_by_count": 11171,

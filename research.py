@@ -62,7 +62,7 @@ def run_haiku_agent(prompt: str) -> dict | None:
     for _ in range(5):  # max 5 turns
         response = client.messages.create(
             model=_HAIKU_MODEL,
-            max_tokens=2048,
+            max_tokens=4096,
             tools=tools,
             messages=messages,
         )
