@@ -200,10 +200,12 @@ def research_professor(professor: dict) -> None:
     )
     arxiv_str = json.dumps(sources["arxiv"], indent=2) if sources["arxiv"] else "No data available."
 
+    homepage_url = professor.get("homepage_url") or "Not available"
+
     prompt = PROMPT_TEMPLATE.format(
         name=name,
         university=professor.get("university", ""),
-        homepage_url=professor.get("homepage_url", ""),
+        homepage_url=homepage_url,
         dblp_data=dblp_str,
         openalex_data=openalex_str,
         arxiv_data=arxiv_str,
