@@ -10,6 +10,7 @@ from pathlib import Path
 
 import anthropic
 
+import embeddings as emb
 from db import get_conn
 from fetchers import fetch_dblp, fetch_openalex, fetch_arxiv
 
@@ -155,6 +156,24 @@ def save_profile(professor_id: int, profile: dict) -> None:
         )
 
 
+def save_embedding(professor_id: int, profile: dict) -> None:
+    """Compute and store embedding for a professor profile."""
+    text = emb.build_professor_text(profile)
+    if not text.strip():
+        print(f"  ! save_embedding: skipping professor_id={professor_id} — no embeddable text")
+        return
+    vec = emb.embed_one(text)
+    with get_conn() as conn:
+        cursor = conn.execute(
+            "UPDATE research_profiles SET embedding = ? WHERE professor_id = ?",
+            [vec.tobytes(), professor_id],
+        )
+        if cursor.rowcount == 0:
+            raise RuntimeError(
+                f"save_embedding: no research_profiles row for professor_id={professor_id}"
+            )
+
+
 def load_professors(name_filter: str | None, limit: int | None, force: bool) -> list[dict]:
     """Load professors from the database with optional filters."""
     with get_conn() as conn:
@@ -190,6 +209,28 @@ def load_professors(name_filter: str | None, limit: int | None, force: bool) -> 
     return result
 
 
+def _enrich_abstracts(papers: list[dict], sources: dict) -> list[dict]:
+    """Match agent-selected papers against pre-fetched data and fill in abstracts."""
+    # Build title -> abstract lookup from OpenAlex and arXiv
+    abstract_map: dict[str, str] = {}
+    openalex = sources.get("openalex") or {}
+    for w in openalex.get("works", []):
+        if w.get("title") and w.get("abstract"):
+            abstract_map[w["title"].lower().strip()] = w["abstract"]
+    arxiv = sources.get("arxiv") or {}
+    for p in arxiv.get("papers", []):
+        if p.get("title") and p.get("abstract"):
+            abstract_map[p["title"].lower().strip()] = p["abstract"]
+
+    enriched = []
+    for paper in papers:
+        title = (paper.get("title") or "").lower().strip()
+        if not paper.get("abstract") and title in abstract_map:
+            paper = {**paper, "abstract": abstract_map[title]}
+        enriched.append(paper)
+    return enriched
+
+
 def research_professor(professor: dict) -> None:
     """Fetch sources, build prompt, run Haiku agent, and save the profile."""
     name = professor["name"]
@@ -220,11 +261,47 @@ def research_professor(professor: dict) -> None:
         print(f"  ! Failed to get profile for {name}")
         return
 
+    # Fill abstracts from pre-fetched data — don't trust the agent to copy them
+    profile["recent_papers"] = _enrich_abstracts(
+        profile.get("recent_papers", []), sources
+    )
+
     save_profile(professor["id"], profile)
+
+    # Compute and store embedding for semantic search
+    save_embedding(professor["id"], profile)
 
     keywords = profile.get("keywords", [])
     fit_score = profile.get("fit_score", "?")
     print(f"  + {name} -- fit_score={fit_score}, keywords={keywords}")
+
+
+def run_job(professors: list[dict], progress_queue) -> None:
+    """Run research for a list of professors, pushing progress events onto the queue.
+
+    Each event is a dict:
+      {"type": "progress", "id": int, "name": str, "status": "done"|"failed", "error": str|None}
+    A final {"type": "done", "total": int} event is pushed when all are complete.
+    """
+    for prof in professors:
+        try:
+            research_professor(prof)
+            progress_queue.put({
+                "type":   "progress",
+                "id":     prof["id"],
+                "name":   prof["name"],
+                "status": "done",
+                "error":  None,
+            })
+        except Exception as e:
+            progress_queue.put({
+                "type":   "progress",
+                "id":     prof["id"],
+                "name":   prof["name"],
+                "status": "failed",
+                "error":  str(e),
+            })
+    progress_queue.put({"type": "done", "total": len(professors)})
 
 
 def main() -> None:
