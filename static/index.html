@@ -1,5 +1,210 @@
 <!DOCTYPE html>
 <html lang="en">
-<head><meta charset="UTF-8"><title>PhD Professor Search</title></head>
-<body><h1>PhD Professor Search Tool</h1></body>
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>PhD Professor Search</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: system-ui, sans-serif; background: #f5f5f5; color: #222; }
+  header { background: #1a1a2e; color: white; padding: 1rem 2rem; }
+  header h1 { font-size: 1.3rem; font-weight: 600; }
+  .controls { padding: 1rem 2rem; display: flex; gap: 1rem; flex-wrap: wrap; background: white; border-bottom: 1px solid #e0e0e0; }
+  .controls input, .controls select { padding: 0.4rem 0.8rem; border: 1px solid #ccc; border-radius: 4px; font-size: 0.9rem; }
+  #search { width: 220px; }
+  table { width: 100%; border-collapse: collapse; }
+  th { background: #1a1a2e; color: white; padding: 0.6rem 1rem; text-align: left; font-size: 0.85rem; cursor: pointer; user-select: none; }
+  th:hover { background: #2a2a4e; }
+  td { padding: 0.6rem 1rem; font-size: 0.88rem; border-bottom: 1px solid #eee; vertical-align: top; }
+  tr.data-row:hover { background: #f0f4ff; cursor: pointer; }
+  .score { display: inline-block; padding: 2px 8px; border-radius: 12px; font-weight: 700; font-size: 0.8rem; color: white; }
+  .s5 { background: #1a7f37; }
+  .s4 { background: #2563eb; }
+  .s3 { background: #d97706; }
+  .s2, .s1, .s0 { background: #9ca3af; }
+  .detail-row td { padding: 0; }
+  .detail { display: none; padding: 1rem 1.5rem; background: #f8faff; border-top: 1px solid #dce4ff; }
+  .detail.open { display: block; }
+  .detail p { margin-bottom: 0.5rem; font-size: 0.88rem; line-height: 1.5; }
+  .keywords { display: flex; flex-wrap: wrap; gap: 0.4rem; margin: 0.5rem 0; }
+  .kw { background: #e8eeff; color: #2563eb; padding: 2px 8px; border-radius: 10px; font-size: 0.8rem; }
+  .papers { list-style: none; margin: 0.5rem 0; }
+  .papers li { font-size: 0.82rem; color: #444; margin-bottom: 0.3rem; }
+  .papers li::before { content: "▸ "; color: #2563eb; }
+  .no-profile { color: #9ca3af; font-style: italic; font-size: 0.82rem; }
+  .meta { margin-top: 0.5rem; font-size: 0.82rem; color: #555; }
+  #main { padding: 1rem 2rem; }
+  #count { padding: 0.5rem 2rem; font-size: 0.85rem; color: #666; background: white; border-bottom: 1px solid #eee; }
+</style>
+</head>
+<body>
+<header><h1>PhD Professor Search</h1></header>
+
+<div class="controls">
+  <input id="search" placeholder="Search name, keywords...">
+  <select id="uniFilter"><option value="">All universities</option></select>
+  <select id="fitFilter">
+    <option value="0">All fit scores</option>
+    <option value="5">★★★★★  Formal methods / PL</option>
+    <option value="4">★★★★☆  ML / AI</option>
+    <option value="3">★★★☆☆  Security</option>
+  </select>
+  <select id="sortBy">
+    <option value="fit_score">Sort: Fit score</option>
+    <option value="adj_count">Sort: Adj. pubs</option>
+    <option value="h_index">Sort: h-index</option>
+  </select>
+</div>
+<div id="count"></div>
+
+<div id="main">
+  <table id="table">
+    <thead>
+      <tr>
+        <th>Name</th>
+        <th>University</th>
+        <th>Areas</th>
+        <th>Fit</th>
+        <th>h-index</th>
+        <th>Adj. pubs</th>
+      </tr>
+    </thead>
+    <tbody id="tbody"></tbody>
+  </table>
+</div>
+
+<script>
+let allProfessors = [];
+let openDetailId = null;
+
+async function load() {
+  const resp = await fetch('/api/professors');
+  allProfessors = await resp.json();
+  const unis = [...new Set(allProfessors.map(p => p.university))].sort();
+  const sel = document.getElementById('uniFilter');
+  unis.forEach(u => {
+    const opt = document.createElement('option');
+    opt.value = u; opt.textContent = u;
+    sel.appendChild(opt);
+  });
+  render();
+}
+
+function render() {
+  const search = document.getElementById('search').value.toLowerCase();
+  const uni = document.getElementById('uniFilter').value;
+  const minFit = parseInt(document.getElementById('fitFilter').value) || 0;
+  const sortKey = document.getElementById('sortBy').value;
+
+  let rows = allProfessors.filter(p => {
+    if (uni && p.university !== uni) return false;
+    if (minFit && (p.fit_score || 0) < minFit) return false;
+    if (search) {
+      const hay = [p.name, p.keywords, p.summary, p.areas].join(' ').toLowerCase();
+      if (!hay.includes(search)) return false;
+    }
+    return true;
+  });
+
+  rows.sort((a, b) => (b[sortKey] || 0) - (a[sortKey] || 0));
+
+  document.getElementById('count').textContent = `${rows.length} professors`;
+
+  const tbody = document.getElementById('tbody');
+  tbody.innerHTML = '';
+
+  rows.forEach(p => {
+    const score = p.fit_score || 0;
+    const scoreHtml = `<span class="score s${score}">${score || '?'}</span>`;
+
+    const tr = document.createElement('tr');
+    tr.className = 'data-row';
+    tr.dataset.id = p.id;
+    tr.innerHTML = `
+      <td><strong>${p.name}</strong></td>
+      <td>${p.university}</td>
+      <td>${(p.areas || '').replace(/,/g, ', ')}</td>
+      <td>${scoreHtml}</td>
+      <td>${p.h_index != null ? p.h_index : '—'}</td>
+      <td>${p.adj_count != null ? p.adj_count : '—'}</td>
+    `;
+
+    const detailTr = document.createElement('tr');
+    detailTr.className = 'detail-row';
+    const detailTd = document.createElement('td');
+    detailTd.colSpan = 6;
+    const detail = document.createElement('div');
+    detail.className = 'detail';
+    detail.id = `detail-${p.id}`;
+    detail.innerHTML = buildDetailPreview(p);
+    detailTd.appendChild(detail);
+    detailTr.appendChild(detailTd);
+
+    tr.addEventListener('click', async () => {
+      const isOpen = detail.classList.contains('open');
+      // Close all
+      document.querySelectorAll('.detail.open').forEach(d => d.classList.remove('open'));
+      if (!isOpen) {
+        if (!detail.dataset.loaded) {
+          try {
+            const full = await fetch(`/api/professors/${p.id}`).then(r => r.json());
+            detail.innerHTML = buildDetailFull(full);
+            detail.dataset.loaded = '1';
+          } catch(e) {
+            detail.innerHTML = buildDetailPreview(p);
+          }
+        }
+        detail.classList.add('open');
+      }
+    });
+
+    tbody.appendChild(tr);
+    tbody.appendChild(detailTr);
+  });
+}
+
+function buildDetailPreview(p) {
+  if (!p.summary) {
+    return `<p class="no-profile">No research profile yet. Run: <code>python research.py --name "${p.name}"</code></p>`;
+  }
+  const keywords = (p.keywords || '').split(',').filter(Boolean);
+  return `
+    <p>${p.summary}</p>
+    <div class="keywords">${keywords.map(k => `<span class="kw">${k.trim()}</span>`).join('')}</div>
+    ${p.phd_openings ? `<p class="meta">PhD openings: <strong>${p.phd_openings}</strong></p>` : ''}
+    ${p.homepage_url ? `<p class="meta"><a href="${p.homepage_url}" target="_blank">Homepage ↗</a></p>` : ''}
+  `;
+}
+
+function buildDetailFull(p) {
+  if (!p.summary) {
+    return `<p class="no-profile">No research profile yet. Run: <code>python research.py --name "${p.name}"</code></p>`;
+  }
+  const keywords = (p.keywords || '').split(',').filter(Boolean);
+  let papers = [];
+  try { papers = JSON.parse(p.recent_papers || '[]'); } catch(e) {}
+
+  return `
+    <p>${p.summary}</p>
+    <div class="keywords">${keywords.map(k => `<span class="kw">${k.trim()}</span>`).join('')}</div>
+    ${papers.length ? `<ul class="papers">${papers.slice(0,5).map(pp =>
+      `<li>${pp.title} (${pp.year}${pp.venue ? ', ' + pp.venue : ''})</li>`
+    ).join('')}</ul>` : ''}
+    <div class="meta">
+      ${p.phd_openings ? `PhD openings: <strong>${p.phd_openings}</strong> &nbsp;·&nbsp;` : ''}
+      h-index: <strong>${p.h_index || '—'}</strong> &nbsp;·&nbsp;
+      Citations: <strong>${p.cited_by_count || '—'}</strong>
+      ${p.homepage_url ? ` &nbsp;·&nbsp; <a href="${p.homepage_url}" target="_blank">Homepage ↗</a>` : ''}
+    </div>
+  `;
+}
+
+document.getElementById('search').addEventListener('input', render);
+document.getElementById('uniFilter').addEventListener('change', render);
+document.getElementById('fitFilter').addEventListener('change', render);
+document.getElementById('sortBy').addEventListener('change', render);
+
+load();
+</script>
+</body>
 </html>
