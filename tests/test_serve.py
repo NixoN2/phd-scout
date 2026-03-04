@@ -1,5 +1,6 @@
 import json
 import os
+import tempfile
 import threading
 import time
 import urllib.error
@@ -7,15 +8,26 @@ import urllib.request
 
 import pytest
 
-from phd_scout import serve as srv
+from phd_scout import db, serve as srv
 
 _server_started = False
+_tmp_db_dir = None
 
 
 def start_test_server():
-    global _server_started
+    global _server_started, _tmp_db_dir
     if _server_started:
         return
+    # Point the db module at a throw-away database so tests never touch
+    # the real professors.db that the user runs the app against.
+    _tmp_db_dir = tempfile.mkdtemp()
+    db.DB_PATH = db.Path(_tmp_db_dir) / "test_serve.db"
+    db.init_db()
+    db.migrate_db()
+    with db.get_conn() as conn:
+        conn.execute(
+            "INSERT INTO professors (name, university) VALUES ('Seed Prof', 'Seed University')"
+        )
     t = threading.Thread(target=srv.run, kwargs={"port": 18081}, daemon=True)
     t.start()
     time.sleep(0.5)
