@@ -86,9 +86,9 @@ def fetch_csrankings(filters: dict) -> list[dict]:
             continue
         if area_f and area_f not in areas:
             continue
-        if min_pub is not None and not any(a["count"] >= min_pub for a in area_rows):
+        if min_pub is not None and pub_count < min_pub:
             continue
-        if min_adj is not None and not any(a["adj"] >= min_adj for a in area_rows):
+        if min_adj is not None and adj_count < min_adj:
             continue
         if q and q not in name.lower() and q not in affiliation.lower():
             continue
