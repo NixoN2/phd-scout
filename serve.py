@@ -15,6 +15,7 @@ import anthropic
 
 import db
 import embeddings as emb
+import csrankings_fetcher
 
 _USE_BEDROCK = bool(os.environ.get("CLAUDE_CODE_USE_BEDROCK"))
 _HAIKU_MODEL = os.environ.get("ANTHROPIC_DEFAULT_HAIKU_MODEL", "claude-haiku-4-5-20251001")
@@ -53,6 +54,8 @@ class Handler(BaseHTTPRequestHandler):
             self._handle_professors(params)
         elif path == "/api/apply":
             self._handle_apply_list()
+        elif path == "/api/csrankings":
+            self._handle_csrankings(params)
         else:
             m = re.fullmatch(r"/api/professors/(\d+)", path)
             if m:
@@ -226,6 +229,28 @@ class Handler(BaseHTTPRequestHandler):
         with db.get_conn() as conn:
             rows = conn.execute(sql).fetchall()
         self._json([dict(r) for r in rows])
+
+    def _handle_csrankings(self, params):
+        filters = {
+            "country": params.get("country", [None])[0],
+            "area":    params.get("area", [None])[0],
+            "min_pub": int(params["min_pub"][0]) if params.get("min_pub") else None,
+            "min_adj": float(params["min_adj"][0]) if params.get("min_adj") else None,
+            "q":       params.get("q", [None])[0],
+        }
+        try:
+            result = csrankings_fetcher.fetch_csrankings(filters)
+        except Exception as e:
+            self._error(f"CSRankings fetch failed: {e}")
+            return
+        with db.get_conn() as conn:
+            existing = {
+                (r["name"], r["university"])
+                for r in conn.execute("SELECT name, university FROM professors").fetchall()
+            }
+        for p in result:
+            p["already_imported"] = (p["name"], p["university"]) in existing
+        self._json(result)
 
     def _handle_professor_by_id(self, prof_id):
         sql = """

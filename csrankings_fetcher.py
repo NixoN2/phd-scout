@@ -11,7 +11,7 @@ from collections import defaultdict
 _BASE = "https://raw.githubusercontent.com/emeryberger/CSrankings/gh-pages"
 _URLS = {
     "faculty":  f"{_BASE}/csrankings.csv",
-    "country":  f"{_BASE}/country-info.csv",
+    "country":  f"{_BASE}/institutions.csv",
     "author":   f"{_BASE}/generated-author-info.csv",
 }
 
@@ -52,7 +52,7 @@ def _load_data() -> tuple[list[dict], dict[str, str], dict[str, list[dict]]]:
         for row in csv.DictReader(io.StringIO(author_text)):
             author_map[row["name"]].append({
                 "area":  row["area"],
-                "count": int(row.get("count", 0) or 0),
+                "count": round(float(row.get("count", 0) or 0)),
                 "adj":   float(row.get("adjustedcount", 0) or 0),
             })
 

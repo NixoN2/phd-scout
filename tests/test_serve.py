@@ -96,3 +96,27 @@ def test_import_professors_duplicate_is_idempotent():
     resp = urllib.request.urlopen(req)
     data = json.loads(resp.read())
     assert data["imported"] == 1
+
+
+def test_csrankings_endpoint_returns_list():
+    start_test_server()
+    # This makes a real network call — skip if offline
+    import socket
+    try:
+        socket.setdefaulttimeout(3)
+        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        s.connect(("8.8.8.8", 53))
+        s.close()
+    except OSError:
+        return  # offline — skip
+    resp = urllib.request.urlopen(
+        "http://localhost:18081/api/csrankings?q=Smith&min_pub=1", timeout=30
+    )
+    assert resp.status == 200
+    data = json.loads(resp.read())
+    assert isinstance(data, list)
+    if data:
+        p = data[0]
+        assert "name" in p
+        assert "university" in p
+        assert "already_imported" in p
