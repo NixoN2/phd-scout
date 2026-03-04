@@ -4,3 +4,6 @@ __pycache__/
 *.db
 data/
 .claude/
+.pytest_cache/
+docs/plans/
+tests/test_csrankings_parser.py
