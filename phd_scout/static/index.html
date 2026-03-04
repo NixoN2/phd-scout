@@ -756,6 +756,7 @@ function doImportSelected() {
       importSelectedSet.clear();
       renderImportTable();
       fetchAndRender();  // refresh directory tab
+      switchTab('all'); // switch to Directory so user sees the imported professors
     })
     .catch(err => showToast(`Import failed: ${err.message}`, 'red'));
 }
@@ -923,6 +924,7 @@ function fetchAndRender() {
     .catch(err => {
       if (err.name === 'AbortError') return; // Intentional cancel, ignore
       console.error('fetchAndRender failed:', err);
+      showToast(err.message || 'Search failed', 'red');
     });
 }
 
