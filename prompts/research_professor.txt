@@ -20,8 +20,9 @@ Homepage: {homepage_url}
 
 1. Read the structured data above.
 2. Use the web_fetch tool to visit the professor's homepage: {homepage_url}
-3. Look for and follow links to pages like "Research", "Projects", "PhD Positions", "Openings", "Join Us" — fetch at most 2 sub-pages.
+3. Look for and follow links to pages about "Research", "Projects", "PhD Positions", "Openings", "Join Us", "Team", "People", "Group" — fetch at most 3 sub-pages.
 4. Ignore papers that are clearly from a different person (wrong field/institution).
+5. Extract everything useful for a PhD applicant: openings, how to apply, funding, lab size, active projects, deadlines.
 
 ## Output
 
@@ -37,6 +38,15 @@ Return ONLY a valid JSON object — no other text before or after:
   "h_index": 54,
   "cited_by_count": 11171,
   "phd_openings": "Yes / No / Unknown",
+  "homepage_notes": {{
+    "how_to_apply": "Direct instructions if found, e.g. 'Email with CV and research statement' or null",
+    "application_deadline": "Specific deadline if mentioned, e.g. 'December 1' or null",
+    "lab_size": "Approximate number of PhD students/postdocs if visible, e.g. '~8 PhD students' or null",
+    "funding": "Active grants or funded projects if mentioned, e.g. 'ERC Consolidator Grant, SNSF' or null",
+    "active_projects": ["project name or description if listed"],
+    "industry_connections": "Industry collaborations or spin-offs if mentioned, or null",
+    "extra_notes": "Any other information relevant to a PhD applicant (e.g. expected start date, language requirements, lab culture notes)"
+  }},
   "sources_used": ["dblp", "openalex", "arxiv", "homepage"]
 }}
 

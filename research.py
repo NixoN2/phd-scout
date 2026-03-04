@@ -126,8 +126,8 @@ def save_profile(professor_id: int, profile: dict) -> None:
             """
             INSERT INTO research_profiles
                 (professor_id, summary, keywords, recent_papers,
-                 fit_score, h_index, cited_by_count, sources_used, phd_openings)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 fit_score, h_index, cited_by_count, sources_used, phd_openings, homepage_notes)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(professor_id) DO UPDATE SET
                 summary        = excluded.summary,
                 keywords       = excluded.keywords,
@@ -137,6 +137,7 @@ def save_profile(professor_id: int, profile: dict) -> None:
                 cited_by_count = excluded.cited_by_count,
                 sources_used   = excluded.sources_used,
                 phd_openings   = excluded.phd_openings,
+                homepage_notes = excluded.homepage_notes,
                 fetched_at     = CURRENT_TIMESTAMP
             """,
             (
@@ -149,6 +150,7 @@ def save_profile(professor_id: int, profile: dict) -> None:
                 profile.get("cited_by_count"),
                 json.dumps(profile.get("sources_used", [])),
                 profile.get("phd_openings"),
+                json.dumps(profile.get("homepage_notes")) if profile.get("homepage_notes") else None,
             ),
         )
 
