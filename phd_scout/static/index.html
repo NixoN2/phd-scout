@@ -473,6 +473,7 @@ tr.data-row.expanded { background: var(--surface-2); box-shadow: inset 3px 0 0 v
     <select class="ctrl" id="sortBy">
       <option value="h_index">h-index ↓</option>
       <option value="adj_count">Adj. pubs ↓</option>
+      <option value="pending">Pending first</option>
     </select>
     <div class="ctrl-div"></div>
     <button class="res-btn all" onclick="researchAll()">Research All Unresearched</button>
@@ -1017,7 +1018,11 @@ function render() {
   document.getElementById('sortBy').disabled = hasStatement;
   document.getElementById('sortBy').style.opacity = hasStatement ? '0.4' : '';
   if (!hasStatement) {
-    rows.sort((a, b) => (b[sortKey] || 0) - (a[sortKey] || 0));
+    if (sortKey === 'pending') {
+      rows.sort((a, b) => (a.summary ? 1 : 0) - (b.summary ? 1 : 0));
+    } else {
+      rows.sort((a, b) => (b[sortKey] || 0) - (a[sortKey] || 0));
+    }
   }
   // When statement is set, server already sorted by semantic_score — no client sort
 
