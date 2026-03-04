@@ -20,14 +20,15 @@ A local web app for finding and tracking PhD advisor candidates. It pulls facult
 ```bash
 git clone https://github.com/your-username/phd-search
 cd phd-search
-python -m venv .venv
-source .venv/bin/activate      # Windows: .venv\Scripts\activate
-pip install -r requirements.txt
+bash install.sh
 ```
+
+`install.sh` creates a virtualenv, installs dependencies, initialises the SQLite database, and pre-downloads the embedding model (~65 MB, cached in `~/.cache/phd-search`). It is safe to re-run.
 
 ## Running
 
 ```bash
+source .venv/bin/activate
 export ANTHROPIC_API_KEY=sk-ant-...
 python serve.py
 ```
@@ -46,6 +47,7 @@ python serve.py --port 9000
 | `ANTHROPIC_API_KEY` | — | Anthropic API key (required unless using Bedrock) |
 | `USE_BEDROCK` | unset | Set to `1` to use AWS Bedrock instead of the direct API |
 | `ANTHROPIC_DEFAULT_HAIKU_MODEL` | `claude-haiku-4-5-20251001` | Model used for profile synthesis |
+| `FASTEMBED_CACHE_PATH` | `~/.cache/phd-search/fastembed` | Where the local embedding model is stored |
 
 When `USE_BEDROCK=1`, the app uses `anthropic.AnthropicBedrock()` and reads standard AWS credentials from the environment (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION`).
 

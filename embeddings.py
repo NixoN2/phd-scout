@@ -1,9 +1,18 @@
 """Embedding utilities using fastembed (local, no API key required)."""
 
 import json
+import os
+from pathlib import Path
+
 import numpy as np
 
 _MODEL_NAME = "BAAI/bge-small-en-v1.5"
+# Persist the model in ~/.cache/phd-search so it survives reboots.
+# Override with FASTEMBED_CACHE_PATH if needed.
+_CACHE_DIR = os.environ.get(
+    "FASTEMBED_CACHE_PATH",
+    str(Path.home() / ".cache" / "phd-search" / "fastembed"),
+)
 _model = None  # lazy singleton
 
 
@@ -11,7 +20,7 @@ def _get_model():
     global _model
     if _model is None:
         from fastembed import TextEmbedding
-        _model = TextEmbedding(_MODEL_NAME)
+        _model = TextEmbedding(_MODEL_NAME, cache_dir=_CACHE_DIR)
     return _model
 
 
